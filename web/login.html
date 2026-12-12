@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in · Monitor</title>
+<link rel="stylesheet" href="/static/style.css">
+{{if .SiteKey}}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{{end}}
+</head>
+<body class="login-body">
+<main class="login">
+  <div class="brand"><img class="ic ic-brand" src="/static/logo.svg" alt="">Monitor</div>
+  <h1>Sign in</h1>
+  <p class="muted">Server and service health, for admins only.</p>
+  {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login">
+    <label for="password">Admin password</label>
+    <input id="password" name="password" type="password" required autofocus autocomplete="current-password" maxlength="1024">
+    {{if .SiteKey}}<div class="cf-turnstile" data-sitekey="{{.SiteKey}}" data-theme="auto"></div>{{end}}
+    <button class="btn btn-solid btn-block" type="submit">Sign in</button>
+  </form>
+</main>
+</body>
+</html>

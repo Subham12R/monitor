@@ -1,0 +1,99 @@
+# Copy to monitor.yaml. Secrets never go here: they come from .env (see .env.example).
+# Adding an app is a config change: add an entry and restart.
+
+listen: 127.0.0.1:8080        # cloudflared routes monitor.monostack.in here
+data_dir: /data               # SQLite file lives here (the only writable volume)
+interval: 15s
+retention: 168h               # 7 days of raw samples; daily uptime bars keep 90 days
+
+host:
+  enabled: true
+  disk_path: /hostfs          # host root mounted read-only in docker-compose.yml
+
+docker:
+  enabled: true
+  endpoint: tcp://127.0.0.1:2375   # docker-socket-proxy (read-only)
+  exclude: [cloudflared]           # or label a container monitor.ignore=true
+
+http:
+  - name: cycoder
+    url: http://127.0.0.1:3000/health
+  - name: orge
+    url: http://127.0.0.1:3100/health
+    slow_ms: 1500             # yellow above this latency
+  # - name: ruse
+  #   url: http://127.0.0.1:3200/health
+
+pm2:
+  enabled: false
+  # Monitor in a container has no pm2 binary. deploy/host-snapshot.sh (host cron, every
+  # minute) writes `pm2 jlist` to /var/lib/monitor, mounted at /run/host. Running Monitor
+  # directly on the host instead? Leave `file` empty and it runs `pm2 jlist` itself.
+  file: /run/host/pm2.json
+
+postgres:
+  - name: main
+    dsn_env: MONITOR_PG_MAIN_DSN       # postgres://monitor:...@127.0.0.1:5432/postgres?sslmode=disable
+
+redis:
+  - name: cache
+    addr: 127.0.0.1:6379
+    # password_env: MONITOR_REDIS_PASSWORD
+
+mongo:
+  - name: app
+    dsn_env: MONITOR_MONGO_APP_DSN     # mongodb://monitor:...@127.0.0.1:27017/?authSource=admin
+
+nginx:
+  - name: nginx
+    url: http://127.0.0.1/nginx_status # stub_status on a localhost-only location
+
+livekit:
+  - name: ruse-livekit
+    url: http://127.0.0.1:6789/metrics # LiveKit prometheus_port
+    # Metric names differ between LiveKit versions; check /metrics and adjust.
+    # Names that are not found are listed on the card as "missing metrics".
+    metrics:
+      rooms: livekit_room_total
+      participants: livekit_participant_total
+      packet_loss: livekit_packet_loss
+      jitter: livekit_jitter_us
+    packet_loss_warn: 5        # yellow above this %
+
+tls:
+  domains: [monostack.in, monitor.monostack.in]
+  warn_days: 21
+  crit_days: 7
+  require_post_quantum: false   # true: mark a domain yellow when the handshake is not hybrid post-quantum
+
+# Installed runtimes and their end-of-life status. Leave commands empty for the
+# defaults (node, python3, go, pm2, nginx, bun, java, php, plus Docker and the OS).
+# The distroless image has no runtimes, so in a container the versions come from
+# deploy/host-snapshot.sh (host cron) via `file`. Running on the host? Remove `file`.
+versions:
+  enabled: true
+  eol_check: true               # looks up release lines at endoflife.date, cached 24h
+  file: /run/host/versions.json
+  # commands:
+  #   - { name: node, product: nodejs, cmd: "node --version" }
+  #   - { name: python, product: python, cmd: "python3 --version" }
+
+# Put targets into named groups on the status page (default: grouped by kind,
+# containers by Compose project). Keys are target ids: http:<name>, docker:<container>, pm2:<name>, ...
+groups:
+  http:cycoder: CyCoder
+  http:orge: Orge
+
+auth:
+  turnstile_site_key: ""                      # from the Turnstile widget; secret goes in .env
+  access_team_domain: ""                      # e.g. yourteam.cloudflareaccess.com
+  access_aud: ""                              # Access application "Application Audience (AUD) Tag"
+  session_ttl: 12h
+  trust_cf_connecting_ip: true                # only cloudflared can reach 127.0.0.1:8080
+
+alerts:
+  cooldown: 10m                               # at most one "down" alert per target per 10 min
+  # Which activity goes to Discord. Kinds: down, recovery, degraded, restart,
+  # deploy, appeared, gone, login, lockout. Everything is always kept in the
+  # in-app activity feed.
+  notify_on: [down, recovery, login]

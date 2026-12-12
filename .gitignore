@@ -1,0 +1,11 @@
+.env
+monitor.yaml
+/bin/
+/data/
+/data-dev/
+dev/.env.dev
+dev/.pm2/
+dev/pm2/node_modules/
+dev/pm2/package*.json
+
+web/build/node_modules/

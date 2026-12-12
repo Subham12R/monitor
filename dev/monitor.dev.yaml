@@ -1,0 +1,66 @@
+# Monitor config for the local mock stack (dev/up.sh). Run from the repo root.
+listen: 127.0.0.1:8080
+data_dir: ./data-dev
+interval: 15s
+
+host:
+  enabled: true
+  disk_path: /
+
+docker:
+  enabled: true
+  # dev/up.sh sets MONITOR_DOCKER_ENDPOINT from `docker context`, which overrides this.
+  endpoint: unix:///var/run/docker.sock
+
+http:
+  - name: web-ok
+    url: http://127.0.0.1:5678/
+  - name: web-broken
+    url: http://127.0.0.1:5679/
+  - name: cycoder-api
+    url: http://127.0.0.1:4001/health
+  - name: orge-api
+    url: http://127.0.0.1:4002/health
+    slow_ms: 800
+  - name: ruse-web
+    url: http://127.0.0.1:5999/health   # nothing listens here: connection refused
+
+pm2:
+  enabled: true
+  command: [dev/pm2/node_modules/.bin/pm2, jlist]
+
+postgres:
+  - name: main-postgres
+    dsn_env: MONITOR_DEV_PG_DSN
+
+redis:
+  - name: cache-redis
+    addr: 127.0.0.1:6380
+
+mongo:
+  - name: app-mongo
+    dsn_env: MONITOR_DEV_MONGO_DSN
+
+nginx:
+  - name: nginx
+    url: http://127.0.0.1:8088/nginx_status
+
+tls:
+  domains: [github.com, example.com, cloudflare.com]   # cloudflare.com negotiates post-quantum (X25519MLKEM768)
+
+versions:
+  enabled: true
+  eol_check: true   # end-of-life data from endoflife.date
+
+groups:
+  http:cycoder-api: CyCoder
+  pm2:cycoder-api: CyCoder
+  http:orge-api: Orge
+  pm2:orge-api: Orge
+
+auth:
+  trust_cf_connecting_ip: false
+
+alerts:
+  cooldown: 10m
+  notify_on: [down, recovery, login, lockout, deploy, restart]

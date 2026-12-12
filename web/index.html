@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<!-- ui-sdk: no style nonce, so it adopts constructed style sheets (allowed by style-src 'self'). -->
+<meta property="csp-nonce">
+<title>Monitor</title>
+<link rel="stylesheet" href="/static/style.css?v={{.Version}}">
+<script src="/static/app.js?v={{.Version}}" defer></script>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <a class="brand" href="/"><svg class="ic ic-brand" aria-hidden="true"><use href="#i-logo"/></svg>Monitor</a>
+    <div class="top-actions">
+
+      <ui-dialog id="palette">
+        <ui-dialog-trigger shortcut="mod+k">
+          <button class="btn search-btn" type="button">
+            <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+            <span class="search-label">Search services…</span>
+            <span id="search-keys" class="keys" aria-hidden="true"></span>
+          </button>
+        </ui-dialog-trigger>
+        <ui-dialog-backdrop class="backdrop" hidden></ui-dialog-backdrop>
+        <ui-dialog-content class="palette" hidden>
+          <ui-dialog-title class="sr-only">Jump to a service or run an action</ui-dialog-title>
+          <ui-command id="command">
+            <div class="cmd-row">
+              <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+              <ui-command-input><input aria-label="Search services and actions" placeholder="Search services, certificates, versions, actions…" autocomplete="off" spellcheck="false"></ui-command-input>
+              <kbd class="key">esc</kbd>
+            </div>
+            <ui-command-empty class="cmd-empty">No matches.</ui-command-empty>
+            <ui-command-list id="command-list" class="cmd-list"></ui-command-list>
+            <div class="cmd-foot" aria-hidden="true">
+              <span><kbd class="key">↑</kbd><kbd class="key">↓</kbd> move</span>
+              <span><kbd class="key">↵</kbd> open</span>
+              <span><kbd class="key">/</kbd> search from anywhere</span>
+            </div>
+          </ui-command>
+        </ui-dialog-content>
+      </ui-dialog>
+
+      <label class="theme" title="Dark mode">
+        <span class="sr-only">Dark mode</span>
+        <ui-switch id="theme" class="theme-switch" default-checked>
+          <ui-switch-thumb class="theme-thumb">
+            <svg class="ic ic-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+            <svg class="ic ic-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+          </ui-switch-thumb>
+        </ui-switch>
+      </label>
+
+      <ui-popover id="activity">
+        <ui-tooltip>
+          <ui-tooltip-trigger>
+            <ui-popover-trigger>
+              <button id="bell" class="btn icon-btn" type="button">
+                <svg class="ic" aria-hidden="true"><use id="bell-icon" href="#i-bell"/></svg>
+                <span id="bell-count" class="badge" hidden>0</span>
+              </button>
+            </ui-popover-trigger>
+          </ui-tooltip-trigger>
+          <ui-tooltip-content class="tooltip" side="bottom" side-offset="6">Activity</ui-tooltip-content>
+        </ui-tooltip>
+        <ui-popover-content class="activity" side="bottom" align="end" side-offset="8" collision-padding="8">
+          <div class="activity-head">
+            <ui-popover-title class="activity-title">Activity</ui-popover-title>
+            <button id="mark-read" class="btn btn-ghost btn-small" type="button">
+              <svg class="ic" aria-hidden="true"><use href="#i-checks"/></svg> Mark all read
+            </button>
+          </div>
+          <div class="activity-prefs">
+            <label class="pref">
+              <ui-switch id="desktop" class="mini-switch"><ui-switch-thumb class="mini-thumb"></ui-switch-thumb></ui-switch>
+              Desktop notifications
+            </label>
+            <ui-select id="notify-filter" class="pref-select" default-value="problems">
+              <ui-select-label class="pref-label">Notify on</ui-select-label>
+              <ui-select-trigger>
+                <button class="btn btn-small select-btn" type="button"><ui-select-value></ui-select-value><span class="chev" aria-hidden="true"></span></button>
+              </ui-select-trigger>
+              <ui-select-content class="menu">
+                <ui-select-item value="problems">Problems &amp; recoveries</ui-select-item>
+                <ui-select-item value="all">All activity</ui-select-item>
+                <ui-select-item value="none">Nothing</ui-select-item>
+              </ui-select-content>
+            </ui-select>
+          </div>
+          <ol id="activity-list" class="activity-list"></ol>
+        </ui-popover-content>
+      </ui-popover>
+
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <ui-tooltip>
+          <ui-tooltip-trigger>
+            <button class="btn icon-btn" type="submit"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
+          </ui-tooltip-trigger>
+          <ui-tooltip-content class="tooltip" side="bottom" side-offset="6">Log out</ui-tooltip-content>
+        </ui-tooltip>
+      </form>
+    </div>
+  </header>
+
+  <section id="banner" class="banner lvl-unknown" aria-live="polite">
+    <div class="banner-head">
+      <svg class="ic ic-lg st" aria-hidden="true"><use id="banner-icon" href="#i-unknown"/></svg>
+      <h1 id="banner-title">Checking your services…</h1>
+    </div>
+    <p id="banner-sub" class="banner-sub">First results arrive within 15 seconds.</p>
+  </section>
+
+  <section id="host" class="panel host" aria-label="Server"></section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Services</h2>
+      <span class="muted range"><span class="wide-only">Uptime, last 90 days</span><span class="narrow-only">Uptime, last 45 days</span></span>
+    </div>
+    <div id="groups" class="groups"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Certificates</h2><span class="muted">Expiry, TLS version and post-quantum key exchange</span></div>
+    <div id="certs"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>Runtimes &amp; versions</h2><span class="muted">Release and end-of-life data from endoflife.date</span></div>
+    <div id="versions"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>Recent incidents</h2></div>
+    <ol id="incidents" class="incidents"></ol>
+  </section>
+
+  <footer id="footer" class="footer"></footer>
+</div>
+
+<ui-toast-region id="toasts" class="toasts" side="bottom" align="end" max-visible="3">
+  <template>
+    <ui-toast class="toast">
+      <svg class="ic st" data-show="success" aria-hidden="true"><use href="#i-ok"/></svg>
+      <svg class="ic st" data-show="error" aria-hidden="true"><use href="#i-down"/></svg>
+      <svg class="ic st" data-show="warning" aria-hidden="true"><use href="#i-warn"/></svg>
+      <svg class="ic" data-show="info" aria-hidden="true"><use href="#i-info"/></svg>
+      <svg class="ic" data-show="default" aria-hidden="true"><use href="#i-bell"/></svg>
+      <div class="toast-text">
+        <ui-toast-title class="toast-title"></ui-toast-title>
+        <ui-toast-description class="toast-desc"></ui-toast-description>
+      </div>
+      <ui-toast-action class="toast-action"><button class="toast-btn" type="button"></button></ui-toast-action>
+      <ui-toast-close><button class="toast-x" type="button" aria-label="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></ui-toast-close>
+      <ui-toast-progress class="toast-progress"></ui-toast-progress>
+    </ui-toast>
+  </template>
+</ui-toast-region>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+</body>
+</html>

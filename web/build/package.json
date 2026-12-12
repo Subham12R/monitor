@@ -1,0 +1,16 @@
+{
+  "name": "monitor-web-build",
+  "private": true,
+  "description": "Bundles ui-sdk behaviours and Rune glass icons into web/ui.js and web/icons.svg. Output is committed; run npm run build after changing src/.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/web": "0.1.0-beta.25",
+    "esbuild": "0.28.2",
+    "runeicons": "0.1.0",
+    "simple-icons": "16.40.0"
+  }
+}

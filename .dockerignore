@@ -1,0 +1,13 @@
+.env
+.git
+.github
+bin/
+data/
+data-dev/
+deploy/
+dev/
+docs/
+*.md
+monitor.yaml
+web/build/
+web/src/

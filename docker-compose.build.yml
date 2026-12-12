@@ -1,0 +1,9 @@
+# Build the image on the VPS instead of pulling it from GHCR:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  monitor:
+    image: monitor:local
+    build:
+      context: .
+      args:
+        VERSION: ${MONITOR_TAG:-local}
