@@ -67,15 +67,18 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      # The immutable tag the deploy job rolls out.
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # Signed GitHub attestation. GitHub only offers it for public repos (or org repos on
+      # paid plans); the image already carries BuildKit provenance and an SBOM either way.
       - uses: actions/attest-build-provenance@v4
+        if: ${{ !github.event.repository.private }}
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-
-      # The immutable tag the deploy job rolls out.
-      - id: tag
-        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: build
