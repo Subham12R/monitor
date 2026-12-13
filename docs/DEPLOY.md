@@ -37,7 +37,7 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
 2. Choose how the VPS gets the image:
    - **Public package** (simplest): open the package → Package settings → Change visibility → Public.
      The image holds only the compiled binary: no config and no secrets.
-   - **Private package**: create a classic personal access token with only `read:packages`, then run
+   - **Private package**: automatic deploys with `VPS_KNOWN_HOSTS` use a temporary Actions token. For manual pulls or unpinned deploys, create a classic personal access token with only `read:packages`, then run
      `docker login ghcr.io` on the VPS once (step 2.3).
 
 ## 2. VPS (once)
@@ -54,7 +54,7 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
    scp docker-compose.yml monitor.example.yaml .env.example deploy@VPS:/opt/monitor/
    scp deploy/deploy.sh deploy/host-snapshot.sh deploy@VPS:/opt/monitor/deploy/
    ```
-3. Private package only: log in with the `read:packages` token:
+3. For manual private package pulls, log in with the `read:packages` token:
    ```bash
    echo "$TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
    ```
@@ -163,7 +163,9 @@ ssh-keyscan -H <VPS_HOST> | gh secret set VPS_KNOWN_HOSTS          # optional: p
 | `VPS_PORT`        | SSH port, if not 22                                               | no       |
 | `VPS_KNOWN_HOSTS` | output of `ssh-keyscan -H <VPS_HOST>`; without it the job trusts the key the server shows at deploy time | no |
 
-To use another folder than `/opt/monitor`, set the repository **variable** `DEPLOY_PATH`.
+Set the repository **variable** `DEPLOY_PATH` to your existing directory (for example `/opt/apps/monitor`). It defaults to `/opt/monitor`. Use the same directory throughout setup.
+
+Verify the host key against the server before setting `VPS_KNOWN_HOSTS`. With this secret set, the job sends its read-only token over SSH to Docker using stdin. The temporary Docker config is removed when the remote shell exits.
 
 The job uses the `production` environment. In Settings → Environments → production, you can add yourself as a
 required reviewer so each deploy waits for your approval.

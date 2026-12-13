@@ -84,6 +84,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      packages: read
     # Repository secrets (Settings > Secrets and variables > Actions):
     #   VPS_HOST, VPS_USER, VPS_SSH_KEY        required; without VPS_HOST the job skips itself
     #   VPS_PORT (default 22), VPS_KNOWN_HOSTS optional (default: ssh-keyscan on first contact)
@@ -130,10 +133,29 @@ jobs:
 
       - name: Copy compose file and scripts, then deploy
         if: steps.check.outputs.skip != 'true'
+        env:
+          PINNED: ${{ secrets.VPS_KNOWN_HOSTS != '' }}
+          REGISTRY_TOKEN: ${{ secrets.VPS_KNOWN_HOSTS != '' && github.token || '' }}
         run: |
-          key="$HOME/.ssh/deploy"
+          [[ "$DIR" =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo "::error::Invalid DEPLOY_PATH"; exit 1; }
           target="$VPS_USER@$VPS_HOST"
-          ssh -i "$key" -p "$VPS_PORT" "$target" "mkdir -p '$DIR/deploy'"
-          scp -i "$key" -P "$VPS_PORT" docker-compose.yml "$target:$DIR/"
-          scp -i "$key" -P "$VPS_PORT" deploy/deploy.sh deploy/host-snapshot.sh "$target:$DIR/deploy/"
-          ssh -i "$key" -p "$VPS_PORT" "$target" "chmod +x '$DIR'/deploy/*.sh && '$DIR/deploy/deploy.sh' '$TAG'"
+          remote=(ssh -i "$HOME/.ssh/deploy" -p "$VPS_PORT" -o BatchMode=yes
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
+            -o ControlMaster=auto -o ControlPersist=30 -S "$RUNNER_TEMP/monitor.sock" "$target")
+          echo "Copying compose file and scripts"
+          tar -cf - docker-compose.yml deploy/deploy.sh deploy/host-snapshot.sh |
+            "${remote[@]}" "mkdir -p '$DIR/deploy' && tar -xf - -C '$DIR' && chmod +x '$DIR'/deploy/*.sh"
+
+          echo "Starting deployment"
+          if [ "$PINNED" = true ]; then
+            printf '%s' "$REGISTRY_TOKEN" | "${remote[@]}" "
+              set -eu
+              config=\$(mktemp -d)
+              trap 'rm -rf -- \"\$config\"' EXIT
+              export DOCKER_CONFIG=\$config
+              docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin
+              '$DIR/deploy/deploy.sh' '$TAG'
+            "
+          else
+            "${remote[@]}" "'$DIR/deploy/deploy.sh' '$TAG'"
+          fi
