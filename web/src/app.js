@@ -111,6 +111,8 @@ import sprite from "./icons.svg"
     rps: ["Requests / s", "req/s", plain(1)], requests: ["Requests (total)", "", plain()],
     active: ["Active connections", "", plain()], reading: ["Reading", "", plain()], writing: ["Writing", "", plain()], waiting: ["Waiting", "", plain()],
     cpu_pct: ["CPU", "%", (v) => pct(v, 1)], mem_mb: ["Memory", "MB", mb], mem_pct: ["Memory of limit", "%", (v) => pct(v, 1)],
+    mem_limit_mb: ["Memory ceiling", "MB", mb], pids: ["PIDs", "", plain()],
+    disk_read_bps: ["Disk read", "B/s", rate], disk_write_bps: ["Disk write", "B/s", rate],
     restarts: ["Restarts", "", plain()], connections: ["Connections", "", plain()], clients: ["Clients", "", plain()],
     rooms: ["Rooms", "", plain()], participants: ["Participants", "", plain()], packet_loss: ["Packet loss", "%", (v) => pct(v, 2)],
     jitter: ["Jitter", "µs", plain()], days_left: ["Certificate days left", "days", plain()], cert_days: ["Certificate days left", "days", plain()],
@@ -130,7 +132,7 @@ import sprite from "./icons.svg"
       case "http": return m.latency_ms != null ? `${ms(m.latency_ms)}${m.code ? ` · ${num(m.code)}` : ""}` : "";
       case "docker":
         if (i.state && i.state !== "running") return i.state;
-        return `CPU ${pct(m.cpu_pct, 1)} · ${mb(m.mem_mb)}`;
+        return "";
       case "pm2":
         if (i.status && i.status !== "online") return i.status;
         return `CPU ${pct(m.cpu_pct)} · ${mb(m.mem_mb)}`;
@@ -354,8 +356,21 @@ import sprite from "./icons.svg"
     return box;
   }
 
+  function containerUsage(m) {
+    const cell = (label, value, hint) => h("span", { title: hint }, label, h("b", {}, value));
+    const pair = (a, b) => `${rate(a)} / ${rate(b)}`;
+    return h("div", { class: "container-usage" },
+      cell("CPU", pct(m.cpu_pct, 1), "100% equals one CPU core"),
+      cell("Memory", [mb(m.mem_mb), m.mem_limit_mb != null ? ` / ${mb(m.mem_limit_mb)}` : ""],
+        "Working set / Docker memory limit (host memory if unlimited)"),
+      cell("Network in / out", pair(m.net_in_bps, m.net_out_bps), "Received / sent per second"),
+      cell("Disk read / write", pair(m.disk_read_bps, m.disk_write_bps), "Block device reads / writes per second"),
+      cell("PIDs", num(m.pids), "Processes and threads"));
+  }
+
   function component(c) {
     const open = detailState && detailState.id === c.id;
+    const usage = c.kind === "docker" && c.info?.state === "running";
     const restarts = c.metrics && c.metrics.restarts;
     return h("div", { class: `comp${open ? " open" : ""}`, "data-id": c.id },
       h("div", { class: "comp-row", "aria-expanded": String(open), ...activate(() => openDetail(c)) },
@@ -365,9 +380,10 @@ import sprite from "./icons.svg"
           h("span", { class: "comp-kind" }, kindIcon(c.kind), KIND_LABEL[c.kind] || c.kind),
           restarts ? h("span", { class: "chip", title: "Restart count" }, icon("history"), num(restarts)) : null,
           pqBadge(c.info),
-          h("span", { class: "comp-metric" }, keyMetric(c)),
+          usage ? null : h("span", { class: "comp-metric" }, keyMetric(c)),
           sparkline(c.spark),
           h("span", { class: "uptime" }, uptimeText(c.uptime))),
+        usage ? containerUsage(c.metrics || {}) : null,
         c.level !== "green" && c.reason
           ? h("div", { class: `comp-reason lvl-${c.level}` }, `${LEVEL_WORD[c.level]} since ${clock(c.since)} · ${c.reason}`) : null,
         dayBars(c.days)),

@@ -24,10 +24,14 @@ type Docker struct {
 	exclude map[string]bool
 
 	mu   sync.Mutex
-	prev map[string]cpuSample
+	prev map[string]dockerSample
 }
 
-type cpuSample struct{ total, system uint64 }
+type dockerSample struct {
+	total, system uint64
+	read          time.Time
+	counters      map[string]uint64
+}
 
 func NewDocker(endpoint string, exclude []string) (*Docker, error) {
 	u, err := url.Parse(endpoint)
@@ -38,7 +42,7 @@ func NewDocker(endpoint string, exclude []string) (*Docker, error) {
 	d := &Docker{
 		client:  &http.Client{Transport: tr, Timeout: 10 * time.Second},
 		exclude: map[string]bool{},
-		prev:    map[string]cpuSample{},
+		prev:    map[string]dockerSample{},
 	}
 	for _, n := range exclude {
 		d.exclude[n] = true
@@ -80,6 +84,21 @@ type dockerInspect struct {
 }
 
 type dockerStats struct {
+	Read     time.Time `json:"read"`
+	Networks map[string]struct {
+		Rx uint64 `json:"rx_bytes"`
+		Tx uint64 `json:"tx_bytes"`
+	} `json:"networks"`
+	Block struct {
+		Bytes []struct {
+			Op    string `json:"op"`
+			Value uint64 `json:"value"`
+		} `json:"io_service_bytes_recursive"`
+	} `json:"blkio_stats"`
+	Pids struct {
+		Current *uint64 `json:"current"`
+	} `json:"pids_stats"`
+
 	CPUStats struct {
 		CPUUsage struct {
 			TotalUsage uint64 `json:"total_usage"`
@@ -129,7 +148,7 @@ func (d *Docker) Collect(ctx context.Context) []model.Result {
 
 	live := map[string]bool{}
 	for _, c := range kept {
-		live[c.ID] = true
+		live[c.ID] = c.State == "running"
 	}
 	d.mu.Lock()
 	for id := range d.prev {
@@ -198,11 +217,34 @@ func (d *Docker) one(ctx context.Context, c dockerContainer) model.Result {
 		return r
 	}
 	// one-shot stats carry no previous sample, so CPU % is computed against our last poll.
-	cur := cpuSample{total: st.CPUStats.CPUUsage.TotalUsage, system: st.CPUStats.SystemUsage}
+	cur := dockerSample{total: st.CPUStats.CPUUsage.TotalUsage, system: st.CPUStats.SystemUsage, read: st.Read, counters: map[string]uint64{}}
+	for _, nic := range st.Networks {
+		cur.counters["net_in_bps"] += nic.Rx
+		cur.counters["net_out_bps"] += nic.Tx
+	}
+	for _, op := range st.Block.Bytes {
+		switch strings.ToLower(op.Op) {
+		case "read":
+			cur.counters["disk_read_bps"] += op.Value
+		case "write":
+			cur.counters["disk_write_bps"] += op.Value
+		}
+	}
+	if st.Pids.Current != nil {
+		r.Set("pids", float64(*st.Pids.Current))
+	}
 	d.mu.Lock()
 	prev, ok := d.prev[c.ID]
 	d.prev[c.ID] = cur
 	d.mu.Unlock()
+	// Missing counters (e.g. host networking) and resets are gaps, not zero traffic.
+	if seconds := cur.read.Sub(prev.read).Seconds(); ok && !prev.read.IsZero() && seconds > 0 {
+		for key, value := range cur.counters {
+			if last, exists := prev.counters[key]; exists && value >= last {
+				r.Set(key, float64(value-last)/seconds)
+			}
+		}
+	}
 	if ok && cur.system > prev.system && cur.total >= prev.total {
 		cpus := st.CPUStats.OnlineCPUs
 		if cpus == 0 {
@@ -219,6 +261,7 @@ func (d *Docker) one(ctx context.Context, c dockerContainer) model.Result {
 	if used > 0 {
 		r.Set("mem_mb", float64(used)/(1<<20))
 		if st.MemoryStats.Limit > 0 {
+			r.Set("mem_limit_mb", float64(st.MemoryStats.Limit)/(1<<20))
 			r.Set("mem_pct", float64(used)/float64(st.MemoryStats.Limit)*100)
 		}
 	}
