@@ -838,9 +838,9 @@ import sprite from "./icons.svg"
             h("td", { class: "mono" }, p.update || "–"),
             h("td", {}, chip));
         }))),
-      filtered.length > LIMIT
-        ? h("div", { class: "table-foot muted" }, `Showing ${LIMIT} of ${filtered.length} packages — type to filter.`)
-        : null);
+      ...(filtered.length > LIMIT
+        ? [h("div", { class: "table-foot muted" }, `Showing ${LIMIT} of ${filtered.length} packages — type to filter.`)]
+        : []));
   }
 
   function renderImagesTable(el, u) {
