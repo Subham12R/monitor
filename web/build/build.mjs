@@ -124,7 +124,7 @@ const result = await build({
   target: "es2022",
   minify: true,
   legalComments: "eof",
-  loader: { ".svg": "text" },
+  loader: { ".svg": "text", ".jpg": "dataurl" },
   nodePaths: [join(here, "node_modules")],
   define: { "process.env.NODE_ENV": '"production"' },
   metafile: true,

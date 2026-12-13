@@ -11,7 +11,7 @@ set -eu
 
 out="${MONITOR_SNAPSHOT_DIR:-/var/lib/monitor}"
 # cron starts with a bare PATH: pick up the usual per-user installs.
-export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/bin:$PATH:/usr/sbin"
 if [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 || true; fi
 
 # Atomic write, world-readable (the container runs as uid 65532).
@@ -24,6 +24,16 @@ fi
 # Names must match versions.commands in monitor.yaml (the defaults are below).
 json="{"
 sep=""
+# Ubuntu backports fixes without changing the upstream version. Only compare
+# packages owning the resolved binary against the local APT candidate.
+ubuntu=""
+if grep -qs '^ID=ubuntu$' /etc/os-release; then
+  ubuntu=$(sed -n 's/^VERSION="\([0-9.]*\) .*/\1/p' /etc/os-release)
+  if [ -n "$ubuntu" ]; then
+    json="$json\"ubuntu_release\":\"$ubuntu\""
+    sep=","
+  fi
+fi
 for entry in "node:node --version" "python:python3 --version" "go:go version" "pm2:pm2 --version" \
              "nginx:nginx -v" "bun:bun --version" "java:java -version" "php:php --version"; do
   name="${entry%%:*}"
@@ -34,5 +44,15 @@ for entry in "node:node --version" "python:python3 --version" "go:go version" "p
   [ -n "$line" ] || continue
   json="$json$sep\"$name\":\"$line\""
   sep=","
+  case "$name" in nginx|python) ;; *) continue ;; esac
+  [ -n "$ubuntu" ] || continue
+  binary=$(readlink -f "$(command -v "${cmd%% *}")") || continue
+  pkg=$(dpkg-query -S "$binary" 2>/dev/null | sed -n '1s/: .*//p')
+  [ -n "$pkg" ] || continue
+  installed=$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null) || continue
+  case "$installed" in *ubuntu*) ;; *) continue ;; esac
+  candidate=$(LC_ALL=C apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/{print $2; exit}')
+  [ -n "$candidate" ] && [ "$candidate" != "(none)" ] || continue
+  json="$json,\"${name}_deb\":\"$installed\",\"${name}_candidate\":\"$candidate\""
 done
 printf '%s}\n' "$json" | put versions.json

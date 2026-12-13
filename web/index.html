@@ -12,7 +12,7 @@
 <script src="/static/app.js?v={{.Version}}" defer></script>
 </head>
 <body>
-<div class="page">
+<div class="page" aria-busy="true">
   <header class="top">
     <a class="brand" href="/"><svg class="ic ic-brand" aria-hidden="true"><use href="#i-logo"/></svg>Monitor</a>
     <div class="top-actions">
@@ -115,29 +115,39 @@
     <p id="banner-sub" class="banner-sub">First results arrive within 15 seconds.</p>
   </section>
 
-  <section id="host" class="panel host" aria-label="Server"></section>
+  <section id="host" class="panel host" aria-label="Server">
+      <div class="skeleton" aria-hidden="true"><i></i><i></i></div>
+    </section>
 
   <section class="panel">
     <div class="panel-head">
       <h2><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Services</h2>
       <span class="muted range"><span class="wide-only">Uptime, last 90 days</span><span class="narrow-only">Uptime, last 45 days</span></span>
     </div>
-    <div id="groups" class="groups"></div>
+    <div id="groups" class="groups">
+      <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    </div>
   </section>
 
   <section class="panel">
     <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Certificates</h2><span class="muted">Expiry, TLS version and post-quantum key exchange</span></div>
-    <div id="certs"></div>
+    <div id="certs">
+      <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>Runtimes &amp; versions</h2><span class="muted">Release and end-of-life data from endoflife.date</span></div>
-    <div id="versions"></div>
+    <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>Runtimes &amp; versions</h2><span class="muted">Ubuntu APT and endoflife.date</span></div>
+    <div id="versions">
+      <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
   </section>
 
   <section class="panel">
     <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>Recent incidents</h2></div>
-    <ol id="incidents" class="incidents"></ol>
+    <ol id="incidents" class="incidents">
+      <li class="skeleton" aria-hidden="true"><i></i><i></i></li>
+    </ol>
   </section>
 
   <footer class="footer muted">

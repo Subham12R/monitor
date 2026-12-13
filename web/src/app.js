@@ -31,6 +31,13 @@ import sprite from "./icons.svg"
   let detailState = null;                 // {id, metric, range}
   let data = null;
   let lastOk = 0;
+  const page = document.querySelector(".page");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  function reveal(el, delay = 0) {
+    if (!el || reducedMotion.matches) return;
+    el.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration: 280, delay, easing: "ease-out", fill: "backwards" });
+  }
 
   // ---------- DOM helpers (no innerHTML: names come from containers and config) ----------
   function build(ns, tag, attrs, children) {
@@ -184,7 +191,10 @@ import sprite from "./icons.svg"
   function pqBadge(info) {
     if (!info || !info.post_quantum) return null;
     return info.post_quantum === "yes"
-      ? h("span", { class: "chip chip-pq", title: `Post-quantum key exchange: ${info.key_exchange}` }, icon("shield"), "PQ")
+      ? h("span", { class: "chip chip-pq", title: `Post-quantum key exchange: ${info.key_exchange}` }, s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", fill: "none", stroke: "currentColor", "stroke-width": 1.6 },
+          [0,60,120].map(angle => s("ellipse", { cx: 12, cy: 12, rx: 10.7, ry: 4, transform: `rotate(${angle} 12 12)` })),
+          s("circle", { cx: 12, cy: 12, r: 1.25, fill: "currentColor" })),
+        "Post-quantum encrypted")
       : h("span", { class: "chip", title: `Classical key exchange: ${info.key_exchange}` }, icon("shield-off"), "no PQ");
   }
 
@@ -287,6 +297,7 @@ import sprite from "./icons.svg"
     if (detailState && detailState.id === c.id) detailState = null;
     else detailState = { id: c.id, metric: PRIMARY[c.kind] && c.metrics[PRIMARY[c.kind]] != null ? PRIMARY[c.kind] : chartable(c)[0] || "", range: "24h" };
     render();
+    if (detailState) reveal(document.querySelector(".detail"));
   }
 
   function waterfall(m) {
@@ -340,7 +351,8 @@ import sprite from "./icons.svg"
           .map(([l, v]) => h("div", { class: "stat" }, h("span", { class: "muted" }, l), h("strong", {}, v)))));
       box.append(chart(cached.data.points || [], st.metric, st.range));
     } else {
-      box.append(h("p", { class: "muted chart-empty" }, "Loading…"));
+      box.append(h("div", { class: "skeleton chart-skeleton", role: "status" },
+        h("span", { class: "sr-only" }, "Loading history…"), h("i"), h("i"), h("i")));
     }
     if (c.kind === "http") box.append(waterfall(c.metrics || {}));
 
@@ -351,8 +363,17 @@ import sprite from "./icons.svg"
       const q = new URLSearchParams({ target: c.id, metric: st.metric, range: st.range });
       fetch(`/api/history?${q}`, { credentials: "same-origin", redirect: "manual" })
         .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then((j) => { history.set(key, { at: Date.now(), data: j }); if (detailState && detailState.id === c.id) render(); })
-        .catch(() => {});
+        .then((j) => {
+          const first = !history.has(key);
+          history.set(key, { at: Date.now(), data: j });
+          if (detailState === st && key === `${st.id}|${st.metric}|${st.range}`) {
+            render();
+            if (first) reveal(document.querySelector(".detail .chart"));
+          }
+        })
+        .catch(() => {
+          box.querySelector(".chart-skeleton")?.replaceWith(h("p", { class: "muted chart-empty" }, "History unavailable. Retrying on the next refresh."));
+        });
     }
     return box;
   }
@@ -491,6 +512,7 @@ import sprite from "./icons.svg"
         if (m.eol_days != null && m.eol_days < 0) status = h("span", { class: "chip chip-red" }, "End of life");
         else if (m.eol_days != null && m.eol_days < 60) status = h("span", { class: "chip chip-yellow" }, `EOL in ${num(m.eol_days)} d`);
         else if (i.update) status = h("span", { class: "chip chip-blue" }, `Update → ${i.update}`);
+        else if (i.source === "Ubuntu APT") status = h("span", { class: "chip chip-green", title: "Matches the candidate in the host’s local APT cache" }, "APT current");
         else if (i.latest) status = h("span", { class: "chip chip-green" }, "Up to date");
         else status = h("span", { class: "muted" }, i.eol && i.eol.startsWith("checking") ? "Checking…" : i.eol || "–");
         let name, brand;
@@ -738,11 +760,19 @@ import sprite from "./icons.svg"
       if (res.type === "opaqueredirect" || res.status === 401) { location.href = "/login"; return; }
       if (!res.ok) throw new Error(String(res.status));
       data = await res.json();
-      lastOk = Date.now();
       render();
+      if (!lastOk) {
+        page.removeAttribute("aria-busy");
+        page.querySelectorAll(".banner, .panel, .footer").forEach((el, i) => reveal(el, i * 35));
+      }
+      lastOk = Date.now();
       notifyNew(data.activity || []);
     } catch (e) {
       if (Date.now() - lastOk > POLL_MS * 2) {
+        if (!lastOk) {
+          page.removeAttribute("aria-busy");
+          page.querySelectorAll(".skeleton").forEach(el => el.remove());
+        }
         $("banner").className = "banner lvl-unknown";
         $("banner-title").textContent = "Connection lost";
         $("banner-sub").textContent = "Can't reach Monitor, so the data below may be stale. Retrying every 15 s.";

@@ -63,7 +63,7 @@ func (v *Versions) Collect(ctx context.Context) []model.Result {
 		for k, val := range info {
 			r.Info[k] = val
 		}
-		if v.eol != nil && product != "" {
+		if v.eol != nil && product != "" && info["source"] == "" {
 			v.eol.Annotate(&r, product, version)
 		}
 		out = append(out, r)
@@ -87,7 +87,17 @@ func (v *Versions) Collect(ctx context.Context) []model.Result {
 		if v.file != "" {
 			// Container mode: the host wrote each command's output into the snapshot.
 			if ver := versionRe.FindString(snapshot[c.Name]); ver != "" {
-				add(c.Name, c.Product, ver, map[string]string{"command": strings.Join(c.Cmd, " ") + " (host snapshot)"})
+				info := map[string]string{"command": strings.Join(c.Cmd, " ") + " (host snapshot)"}
+				if installed, candidate := snapshot[c.Name+"_deb"], snapshot[c.Name+"_candidate"]; installed != "" && candidate != "" {
+					ver = installed
+					info["latest"] = candidate
+					info["source"] = "Ubuntu APT"
+					info["eol"] = "Ubuntu package"
+					if installed != candidate {
+						info["update"] = candidate
+					}
+				}
+				add(c.Name, c.Product, ver, info)
 			}
 			continue
 		}
@@ -124,7 +134,11 @@ func (v *Versions) Collect(ctx context.Context) []model.Result {
 		if hi.Platform == "darwin" {
 			label = "macos"
 		}
-		add(name, product, hi.PlatformVersion, map[string]string{"platform": label, "kernel": hi.KernelVersion, "arch": hi.KernelArch})
+		version := hi.PlatformVersion
+		if release := snapshot["ubuntu_release"]; product == "ubuntu" && strings.HasPrefix(release, version+".") {
+			version = release
+		}
+		add(name, product, version, map[string]string{"platform": label, "kernel": hi.KernelVersion, "arch": hi.KernelArch})
 	}
 
 	v.cache, v.at = out, time.Now()
