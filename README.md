@@ -20,11 +20,7 @@ Host metrics, Docker containers, web apps, PM2, Postgres, Redis, MongoDB, Nginx,
 ---
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/dashboard-light.png">
-    <img src="docs/screenshots/dashboard-dark.png" alt="Monitor dashboard showing server gauges, service uptime bars, and live status" width="100%">
-  </picture>
+  <img src="docs/screenshots/dashboard-dark.png" alt="Monitor dashboard showing all systems operational, server gauges, and service uptime bars" width="100%">
 </p>
 
 ## Features
