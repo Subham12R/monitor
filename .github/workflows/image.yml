@@ -82,37 +82,58 @@ jobs:
 
   deploy:
     needs: build
-    # Opt in by setting the DEPLOY_HOST repository variable (Settings > Secrets and variables > Actions).
-    if: vars.DEPLOY_HOST != ''
     runs-on: ubuntu-latest
     environment: production
+    # Repository secrets (Settings > Secrets and variables > Actions):
+    #   VPS_HOST, VPS_USER, VPS_SSH_KEY        required; without VPS_HOST the job skips itself
+    #   VPS_PORT (default 22), VPS_KNOWN_HOSTS optional (default: ssh-keyscan on first contact)
+    # Repository variable DEPLOY_PATH: folder on the VPS (default /opt/monitor).
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+      DIR: ${{ vars.DEPLOY_PATH || '/opt/monitor' }}
+      TAG: ${{ needs.build.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - id: check
+        env:
+          HAS_KEY: ${{ secrets.VPS_SSH_KEY != '' }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ "$HAS_KEY" != true ]; then
+            echo "::notice::Deploy skipped: set the VPS_HOST, VPS_USER and VPS_SSH_KEY secrets to deploy $TAG automatically."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             docker-compose.yml
             deploy
           sparse-checkout-cone-mode: false
 
-      - name: SSH key
+      - name: SSH key and host key
+        if: steps.check.outputs.skip != 'true'
         env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            # No pinned host key: trust what the server presents now. Set VPS_KNOWN_HOSTS to pin it.
+            ssh-keyscan -p "$VPS_PORT" -T 15 "$VPS_HOST" > ~/.ssh/known_hosts 2>/dev/null
+          fi
+          [ -s ~/.ssh/known_hosts ] || { echo "::error::Couldn't get the host key of $VPS_HOST:$VPS_PORT (is SSH reachable?)"; exit 1; }
 
       - name: Copy compose file and scripts, then deploy
-        env:
-          HOST: ${{ vars.DEPLOY_HOST }}
-          USER: ${{ vars.DEPLOY_USER || 'deploy' }}
-          DIR: ${{ vars.DEPLOY_PATH || '/opt/monitor' }}
-          PORT: ${{ vars.DEPLOY_PORT || '22' }}
-          TAG: ${{ needs.build.outputs.tag }}
+        if: steps.check.outputs.skip != 'true'
         run: |
           key="$HOME/.ssh/deploy"
-          ssh -i "$key" -p "$PORT" "$USER@$HOST" "mkdir -p '$DIR/deploy'"
-          scp -i "$key" -P "$PORT" docker-compose.yml "$USER@$HOST:$DIR/"
-          scp -i "$key" -P "$PORT" deploy/deploy.sh deploy/host-snapshot.sh "$USER@$HOST:$DIR/deploy/"
-          ssh -i "$key" -p "$PORT" "$USER@$HOST" "chmod +x '$DIR'/deploy/*.sh && '$DIR/deploy/deploy.sh' '$TAG'"
+          target="$VPS_USER@$VPS_HOST"
+          ssh -i "$key" -p "$VPS_PORT" "$target" "mkdir -p '$DIR/deploy'"
+          scp -i "$key" -P "$VPS_PORT" docker-compose.yml "$target:$DIR/"
+          scp -i "$key" -P "$VPS_PORT" deploy/deploy.sh deploy/host-snapshot.sh "$target:$DIR/deploy/"
+          ssh -i "$key" -p "$VPS_PORT" "$target" "chmod +x '$DIR'/deploy/*.sh && '$DIR/deploy/deploy.sh' '$TAG'"

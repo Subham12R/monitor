@@ -26,7 +26,8 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/hostfs:ro                       # disk usage of the host root (disk_path: /hostfs)
-      - /var/lib/monitor:/run/host:ro      # pm2.json + versions.json from deploy/host-snapshot.sh
+      # pm2.json + versions.json written by deploy/host-snapshot.sh (cron on the host)
+      - ${MONITOR_HOST_DIR:-/var/lib/monitor}:/run/host:ro
     depends_on: [docker-socket-proxy]
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
 
@@ -44,8 +45,11 @@ services:
       - "127.0.0.1:2375:2375"   # localhost only, read-only API subset
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
 
+  # Cloudflare Tunnel: only started with COMPOSE_PROFILES=tunnel in .env. Skip it when
+  # you publish Monitor through your own reverse proxy (nginx) instead.
   cloudflared:
     image: cloudflare/cloudflared:latest           # pin a version tag once deployed
+    profiles: [tunnel]
     restart: unless-stopped
     network_mode: host
     command: tunnel --no-autoupdate run

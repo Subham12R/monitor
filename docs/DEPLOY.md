@@ -14,14 +14,14 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
 
 **GitHub**
 - A repository (private is fine) with Actions enabled. GHCR uses the built-in `GITHUB_TOKEN`; no registry secret is needed to push.
-- For automatic deploys only: the variables and secrets in [Automatic deploys](#automatic-deploys-optional).
+- For automatic deploys only: the `VPS_HOST`, `VPS_USER` and `VPS_SSH_KEY` secrets ([Automatic deploys](#automatic-deploys-optional)).
 
 **VPS**
 - Linux on x86_64 or arm64 (Ubuntu 22.04+ or Debian 12+ tested), with about 100 MB of RAM and 200 MB of disk for Monitor.
 - Docker Engine 24+ with the Compose v2 plugin (`docker compose version`).
 - cron, for `deploy/host-snapshot.sh` (PM2 list and runtime versions).
 - Outbound HTTPS to Cloudflare (the tunnel), `ghcr.io`, `endoflife.date` and Discord. No inbound ports are needed for Monitor.
-- Inbound SSH from GitHub's runners, but only if you want automatic deploys.
+- Inbound SSH from GitHub's runners, but only if you want automatic deploys (`VPS_*` secrets).
 
 **Cloudflare** (free plan is enough)
 - The domain on Cloudflare, plus Zero Trust with a Tunnel, an Access application and a Turnstile widget.
@@ -80,7 +80,9 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
    `pm2.file` and `versions.file` already point at `/run/host`.
 6. Cloudflare (dashboard):
    - **Tunnel**: Zero Trust → Networks → Tunnels → create `monitor`. Add the public hostname
-     `monitor.<your-domain>` → `http://localhost:8080` and put the token in `CLOUDFLARE_TUNNEL_TOKEN`.
+     `monitor.<your-domain>` → `http://localhost:8080`. Put the token in `CLOUDFLARE_TUNNEL_TOKEN` and set
+     `COMPOSE_PROFILES=tunnel` in `.env` so the cloudflared container starts. Already run nginx with certbot?
+     Skip the tunnel and proxy the hostname to Monitor's `listen` port instead, like your other sites.
    - **Access**: create a self-hosted app for that hostname with your login method and an Allow policy for
      your email only. Copy the team domain and AUD tag into `monitor.yaml` (`auth.access_team_domain`, `auth.access_aud`).
    - **Turnstile**: create a widget for the hostname. The site key goes in `monitor.yaml`
@@ -118,29 +120,59 @@ starts the same version.
 
 ## Automatic deploys (optional)
 
-The `deploy` job in `.github/workflows/image.yml` runs only when the `DEPLOY_HOST` variable is set. It copies
-`docker-compose.yml` and the `deploy/` scripts to the server, then runs `deploy.sh` with the new `sha-…` tag.
+The `deploy` job in `.github/workflows/image.yml` runs after every image build. When the `VPS_HOST`, `VPS_USER`
+and `VPS_SSH_KEY` secrets are set, it copies `docker-compose.yml` and the `deploy/` scripts to the server, then
+runs `deploy.sh` with the new `sha-…` tag. Without them it skips with a notice.
 
-1. Make a key pair just for this:
-   ```bash
-   ssh-keygen -t ed25519 -f monitor-deploy -N '' -C github-deploy
-   ```
-   Append `monitor-deploy.pub` to `/home/deploy/.ssh/authorized_keys` on the VPS.
-2. In the repo → Settings → Environments, create `production`. Optionally add yourself as a required reviewer,
-   so every deploy waits for your approval.
-3. Repo → Settings → Secrets and variables → Actions:
+### 1. Make a deploy key (on your own machine)
 
-   | Kind     | Name                 | Value                                                   |
-   |----------|----------------------|---------------------------------------------------------|
-   | Secret   | `DEPLOY_SSH_KEY`     | contents of `monitor-deploy` (the private key)          |
-   | Secret   | `DEPLOY_KNOWN_HOSTS` | output of `ssh-keyscan -p 22 <vps-host>`                |
-   | Variable | `DEPLOY_HOST`        | VPS hostname or IP                                      |
-   | Variable | `DEPLOY_USER`        | `deploy` (default)                                      |
-   | Variable | `DEPLOY_PATH`        | `/opt/monitor` (default)                                |
-   | Variable | `DEPLOY_PORT`        | `22` (default)                                          |
+Use a separate key that only GitHub Actions uses, never your personal one:
 
-If your SSH port is closed to the internet, keep deploying manually, or reach the server through a
-Cloudflare Access SSH app or Tailscale from the job. The workflow's SSH step is the only part to change.
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/monitor_deploy -N "" -C "github-actions-monitor"
+```
+
+This creates `~/.ssh/monitor_deploy` (private key, which goes to GitHub) and `~/.ssh/monitor_deploy.pub`
+(public key, which goes to the server).
+
+### 2. Allow it on the VPS
+
+Use the same user you put in `VPS_USER`. It must be in the `docker` group and own `/opt/monitor`.
+
+```bash
+ssh-copy-id -i ~/.ssh/monitor_deploy.pub <VPS_USER>@<VPS_HOST>
+# or, logged in on the VPS as that user:
+#   mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '<contents of monitor_deploy.pub>' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+ssh -i ~/.ssh/monitor_deploy <VPS_USER>@<VPS_HOST> 'docker ps >/dev/null && echo ok'   # must print ok, without a password
+```
+
+### 3. Store the secrets in the repo
+
+Settings → Secrets and variables → Actions → New repository secret. Or from the repo folder:
+
+```bash
+gh secret set VPS_SSH_KEY < ~/.ssh/monitor_deploy                 # the whole private key, BEGIN/END lines included
+ssh-keyscan -H <VPS_HOST> | gh secret set VPS_KNOWN_HOSTS          # optional: pins the server's host key
+```
+
+| Secret            | Value                                                             | Required |
+|-------------------|-------------------------------------------------------------------|----------|
+| `VPS_HOST`        | server IP or hostname                                             | yes      |
+| `VPS_USER`        | SSH user on the server (e.g. `deploy`)                            | yes      |
+| `VPS_SSH_KEY`     | contents of `~/.ssh/monitor_deploy` (private key)                 | yes      |
+| `VPS_PORT`        | SSH port, if not 22                                               | no       |
+| `VPS_KNOWN_HOSTS` | output of `ssh-keyscan -H <VPS_HOST>`; without it the job trusts the key the server shows at deploy time | no |
+
+To use another folder than `/opt/monitor`, set the repository **variable** `DEPLOY_PATH`.
+
+The job uses the `production` environment. In Settings → Environments → production, you can add yourself as a
+required reviewer so each deploy waits for your approval.
+
+The server needs `/opt/monitor/.env` and `monitor.yaml` before the first automatic deploy (step 2.4). Without
+them `deploy.sh` stops and the job fails, which is safe.
+
+If SSH isn't reachable from the internet, keep deploying manually. Or reach the server from the job through a
+Cloudflare Access SSH app or Tailscale; the SSH steps are the only part to change.
 
 ## Building on the server instead
 

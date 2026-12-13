@@ -5,6 +5,8 @@
 #   versions.json  runtime versions (versions.file: /run/host/versions.json)
 # Run it every minute from the crontab of the user that owns your PM2 processes:
 #   * * * * * /opt/monitor/deploy/host-snapshot.sh
+# Writing somewhere else (MONITOR_HOST_DIR in .env)? Pass the same folder:
+#   * * * * * MONITOR_SNAPSHOT_DIR=/opt/apps/monitor/host /opt/apps/monitor/deploy/host-snapshot.sh
 set -eu
 
 out="${MONITOR_SNAPSHOT_DIR:-/var/lib/monitor}"

@@ -314,7 +314,7 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
   transition: translate 450ms var(--toast-ease), scale 450ms var(--toast-ease), opacity 300ms ease, height 450ms var(--toast-ease);
 }
 :root { --toast-bg: var(--panel); --toast-line: var(--line); }
-[data-theme="dark"] { --toast-bg: color-mix(in srgb, var(--panel) 88%, #fff 5%); --toast-line: rgba(255, 255, 255, 0.07); }
+[data-theme="dark"] { --toast-bg: color-mix(in srgb, var(--panel) 95%, #fff); /* opaque: shares must total 100% */ --toast-line: rgba(255, 255, 255, 0.07); }
 /* collapsed: cards behind the front one are clipped to its height and show no content */
 .toast:not([data-front], [data-expanded]) { height: var(--toast-front-height); }
 .toast > * { transition: opacity 250ms ease; }
@@ -335,21 +335,14 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
 .toast-desc:empty { display: none; }
 .toast-action:not(:has(button:not(:empty))) { display: none; }
 .toast-btn { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text); background: var(--panel-2); border: 1px solid var(--toast-line); border-radius: 999px; padding: 5px 12px; cursor: pointer; transition: background 0.15s, scale 0.15s; }
-.toast-btn:hover { background: color-mix(in srgb, var(--panel-2) 80%, var(--text) 8%); }
+.toast-btn:hover { background: color-mix(in srgb, var(--panel-2) 90%, var(--text)); }
 .toast-btn:active { scale: 0.96; }
 .toast-x { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s; }
 .toast-x:hover { background: var(--panel-2); color: var(--text); }
 .toast-x svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .toast-btn:focus-visible, .toast-x:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
-/* timer: a thin bar along the bottom edge that runs out, paused while hovered */
-.toast-progress { position: absolute; left: 18px; right: 18px; bottom: 0; height: 2px; border-radius: 2px; background: var(--muted); opacity: 0.35; transform-origin: left; animation: toast-run var(--toast-duration, 6s) linear forwards; }
-.toast[data-paused] .toast-progress { animation-play-state: paused; }
-.toast[data-type="error"] .toast-progress { background: var(--red); opacity: 0.7; }
-.toast[data-type="warning"] .toast-progress { background: var(--yellow); opacity: 0.7; }
-.toast[data-type="success"] .toast-progress { background: var(--green); opacity: 0.7; }
-@keyframes toast-run { from { scale: 1 1; } to { scale: 0 1; } }
 @media (max-width: 640px) { .toasts { right: 12px; left: 12px; bottom: 12px; width: auto; } }
-@media (prefers-reduced-motion: reduce) { .toast { transition-property: opacity; } .toast-progress { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .toast { transition-property: opacity; } }
 
 /* chips */
 .chip-green { color: var(--green); border-color: var(--green); }
