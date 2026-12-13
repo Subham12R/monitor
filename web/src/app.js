@@ -8,6 +8,7 @@ import "@ui-sdk/web/select"
 import "@ui-sdk/web/segmented-control"
 import { toast as showToast } from "@ui-sdk/web/toast"
 import { formatShortcut, registerShortcut } from "@ui-sdk/web"
+import "./globe.js"
 import sprite from "./icons.svg"
 
 (() => {
@@ -540,7 +541,7 @@ import sprite from "./icons.svg"
   }
 
   function renderFooter(d) {
-    $("footer").replaceChildren(h("div", { class: "muted" }, `Monitor ${d.version} · running since ${clock(d.deployed)}`));
+    $("footer").textContent = `Monitor ${d.version} · running since ${clock(d.deployed)}`;
   }
 
   // ---------- activity & notifications ----------
