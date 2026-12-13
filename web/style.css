@@ -195,9 +195,9 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
 .footer a:hover { color: var(--green); }
 #globe {
   display: block;
-  width: min(78vw, 300px);
-  aspect-ratio: 1;
-  margin: -24px auto 24px;
+  width: min(100%, 1240px);
+  height: clamp(138px, 20vw, 248px);
+  margin: -22px auto 0;
   color: var(--text);
   pointer-events: none;
   transition: opacity 650ms ease;

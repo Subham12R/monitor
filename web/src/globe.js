@@ -4,7 +4,7 @@ const rad = Math.PI / 180;
 
 // Keep approximately equal dot spacing at all latitudes. Test the geographic
 // mask once so the same points travel around the sphere on every frame.
-function continents() {
+function continents(rows) {
   const map = document.createElement("canvas");
   map.width = 1440;
   map.height = 720;
@@ -12,10 +12,10 @@ function continents() {
   atlas.fill(new Path2D(land), "evenodd");
   const mask = atlas.getImageData(0, 0, map.width, map.height).data;
   const points = [];
-  for (let row = 0; row < 120; row++) {
-    const lat = (row + 0.5) / 120 * Math.PI - Math.PI / 2;
+  for (let row = 0; row < rows; row++) {
+    const lat = (row + 0.5) / rows * Math.PI - Math.PI / 2;
     const radius = Math.cos(lat);
-    const count = Math.round(240 * radius);
+    const count = Math.round(2 * rows * radius);
     for (let col = 0; col < count; col++) {
       const u = (col + (row % 2) / 2) / count;
       const index = Math.floor(360 - lat / rad * 4) * 1440 + Math.floor(u * 1440);
@@ -30,22 +30,20 @@ function continents() {
 function globe(canvas) {
   const ctx = canvas?.getContext("2d");
   if (!ctx) return;
-  const dots = continents();
+  let dots = [], width, height, radius, rows;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let visible = false, raf, last = 0, elapsed = 0;
-  const tilt = 12 * rad;
+  const tilt = -19 * rad;
   const sin = Math.sin(tilt), cos = Math.cos(tilt);
 
   function draw() {
-    const size = canvas.clientWidth;
-    if (!size) return;
-    const radius = size * 0.45;
-    const angle = 129 * rad + elapsed * Math.PI / 51000;
+    if (!width || !height) return;
+    const angle = 35 * rad + elapsed * Math.PI / 72000;
     const ca = Math.cos(angle), sa = Math.sin(angle);
     const ink = getComputedStyle(canvas).color;
-    ctx.clearRect(0, 0, size, size);
+    ctx.clearRect(0, 0, width, height);
     ctx.save();
-    ctx.translate(size / 2, size / 2);
+    ctx.translate(width / 2, radius + 18);
     ctx.rotate(-0.09);
     ctx.strokeStyle = ctx.fillStyle = ink;
     ctx.lineWidth = 0.8;
@@ -70,8 +68,8 @@ function globe(canvas) {
         pen = true;
       }
     }
-    for (let lat = -60; lat <= 60; lat += 30) line(lat * rad, 0, 0, rad, 360);
-    for (let lon = 0; lon < 360; lon += 30) line(-Math.PI/2, lon * rad - angle, rad, 0, 180);
+    for (let lat = -60; lat <= 60; lat += 15) line(lat * rad, 0, 0, rad, 360);
+    for (let lon = 0; lon < 360; lon += 15) line(-Math.PI/2, lon * rad - angle, rad, 0, 180);
     ctx.stroke();
 
     ctx.globalAlpha = 0.88;
@@ -82,7 +80,8 @@ function globe(canvas) {
       if (face <= 0) continue;
       const px = radius * (x * ca - z * sa);
       const py = radius * (depth * sin - y * cos);
-      const r = radius * (0.0031 + 0.0036 * face);
+      if (py + radius + 18 > height + 2) continue;
+      const r = 0.62 + 0.69 * face;
       ctx.moveTo(px + r, py);
       ctx.arc(px, py, r, 0, Math.PI * 2);
     }
@@ -92,7 +91,16 @@ function globe(canvas) {
 
   function resize() {
     const ratio = Math.min(3, window.devicePixelRatio || 1);
-    canvas.width = canvas.height = Math.round(canvas.clientWidth * ratio);
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
+    radius = Math.max(height, width * 0.54);
+    const density = Math.max(90, Math.round(radius / 16) * 10);
+    if (density !== rows) {
+      rows = density;
+      dots = continents(rows);
+    }
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     draw();
   }
