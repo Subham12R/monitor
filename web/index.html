@@ -9,8 +9,8 @@
 <meta property="csp-nonce">
 <title>Monitor</title>
 <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
-<link rel="stylesheet" href="/static/style.css?v={{.Version}}">
-<script src="/static/app.js?v={{.Version}}" defer></script>
+<link rel="stylesheet" href="/static/style.css?v={{.CSSHash}}">
+<script src="/static/app.js?v={{.JSHash}}" defer></script>
 </head>
 <body>
 <div class="page" aria-busy="true">
@@ -144,11 +144,20 @@
       <h2><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>Software &amp; updates</h2>
       <div class="panel-actions">
         <span id="updates-meta" class="muted">Ubuntu APT and endoflife.date</span>
-        <button id="check-now" class="btn btn-small" type="button">
-          <svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>
+        <button id="check-now" class="btn btn-small check-btn" type="button" data-state="idle">
+          <svg class="ic ic-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+          </svg>
+          <svg class="ic ic-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 13l4 4L19 7"/>
+          </svg>
           <span id="check-now-label">Check now</span>
         </button>
       </div>
+    </div>
+    <div id="check-progress" class="check-progress" hidden role="status" aria-live="polite">
+      <div class="check-progress-track" aria-hidden="true"><span class="check-progress-bar"></span></div>
+      <span id="check-progress-text" class="check-progress-text"></span>
     </div>
     <div class="software-bar">
       <ui-segmented-control id="software-tabs" class="seg" aria-label="Software sections" default-value="runtimes">
@@ -162,6 +171,7 @@
     </div>
     <div id="pkg-toolbar" class="pkg-toolbar" hidden>
       <input id="pkg-search" class="pkg-search" type="search" placeholder="Filter packages…" aria-label="Filter installed packages" autocomplete="off" spellcheck="false">
+      <span id="pkg-counts" class="pkg-counts muted"></span>
       <ui-segmented-control id="pkg-scope" class="seg" aria-label="Package filter" default-value="upgradable">
         <ui-segmented-control-indicator class="seg-indicator"></ui-segmented-control-indicator>
         <ui-segmented-control-item class="seg-item" value="upgradable">Upgradable</ui-segmented-control-item>

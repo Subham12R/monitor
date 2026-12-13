@@ -3,9 +3,12 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -46,11 +49,22 @@ type Server struct {
 	Deps
 	tmpl      *template.Template
 	verifySem chan struct{}
+	cssHash   string
+	jsHash    string
 
 	cacheMu sync.Mutex
 	cacheAt time.Time
 	spark   map[string][]store.Point
 	daily   map[string][]store.Day
+}
+
+func hashAsset(name string) string {
+	b, err := fs.ReadFile(assets.FS, name)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:10]
 }
 
 func New(d Deps) (*Server, error) {
@@ -59,7 +73,13 @@ func New(d Deps) (*Server, error) {
 		return nil, err
 	}
 	// argon2id uses 64 MB per check; never run more than two at once.
-	return &Server{Deps: d, tmpl: tmpl, verifySem: make(chan struct{}, 2)}, nil
+	return &Server{
+		Deps:      d,
+		tmpl:      tmpl,
+		verifySem: make(chan struct{}, 2),
+		cssHash:   hashAsset("style.css"),
+		jsHash:    hashAsset("app.js"),
+	}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -171,13 +191,22 @@ func (s *Server) clientIP(r *http.Request) string {
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/static/")
+	var expected string
 	switch name {
-	case "style.css", "app.js", "logo.svg":
+	case "style.css":
+		expected = s.cssHash
+	case "app.js":
+		expected = s.jsHash
+	case "logo.svg":
 	default:
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-cache")
+	if expected != "" && r.URL.Query().Get("v") == expected {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	http.ServeFileFS(w, r, assets.FS, name)
 }
 
@@ -185,7 +214,12 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	sess := r.Context().Value(ctxKey{}).(*auth.Session)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.tmpl.ExecuteTemplate(w, "index.html", map[string]any{"CSRF": sess.CSRF, "Version": s.Version})
+	_ = s.tmpl.ExecuteTemplate(w, "index.html", map[string]any{
+		"CSRF":    sess.CSRF,
+		"Version": s.Version,
+		"CSSHash": s.cssHash,
+		"JSHash":  s.jsHash,
+	})
 }
 
 // ---------- login / logout ----------
@@ -194,7 +228,11 @@ func (s *Server) renderLogin(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]any{"SiteKey": s.TurnstileSiteKey, "Error": msg})
+	_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]any{
+		"SiteKey": s.TurnstileSiteKey,
+		"Error":   msg,
+		"CSSHash": s.cssHash,
+	})
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {

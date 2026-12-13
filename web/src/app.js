@@ -38,6 +38,12 @@ import sprite from "./icons.svg"
   let allPackagesCache = { checked: -1, list: null, loading: false, error: false };
   let checkInFlight = false;
   let wasPendingCheck = false;
+  let checkDoneUntil = 0;
+  let checkErrorUntil = 0;
+  let checkStartedAt = 0;
+  let checkTimer = null;
+  let fastPollTimer = null;
+  let markReadFlashUntil = 0;
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const page = document.querySelector(".page");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -551,6 +557,34 @@ import sprite from "./icons.svg"
     if (data) renderVersions(data);
   }
 
+  function switchSoftwareTab(tab) {
+    if (!tab) return;
+    softwareTab = tab;
+    const tabs = $("software-tabs");
+    if (tabs && tabs.value !== tab) tabs.value = tab;
+    if (softwareTab === "packages" && pkgScope === "all") loadAllPackages();
+    if (data) renderVersions(data);
+  }
+
+  function scheduleHeaderReset(ms) {
+    if (checkTimer) clearTimeout(checkTimer);
+    checkTimer = setTimeout(() => {
+      checkTimer = null;
+      if (data) renderUpdatesHeader(data.updates);
+    }, ms);
+  }
+
+  function setFastPoll(active) {
+    if (active && !fastPollTimer) {
+      fastPollTimer = setInterval(() => {
+        if (!document.hidden) refresh();
+      }, 5000);
+    } else if (!active && fastPollTimer) {
+      clearInterval(fastPollTimer);
+      fastPollTimer = null;
+    }
+  }
+
   function renderUpdatesHeader(u) {
     const meta = $("updates-meta");
     if (u && u.available && u.checked) {
@@ -564,15 +598,53 @@ import sprite from "./icons.svg"
       meta.removeAttribute("title");
     }
 
-    const pending = Boolean(checkInFlight || u?.pending_check);
-    const btn = $("check-now");
-    btn.disabled = pending;
-    $("check-now-label").textContent = pending ? "Checking…" : "Check now";
-
     if (wasPendingCheck && u && !u.pending_check) {
+      checkDoneUntil = Date.now() + 3500;
+      scheduleHeaderReset(3600);
       showToast({ title: "Software & image check complete", type: "success", duration: 4000 });
     }
     wasPendingCheck = Boolean(u?.pending_check);
+    setFastPoll(Boolean(u?.pending_check));
+
+    const nowMs = Date.now();
+    let btnState = "idle";
+    let btnLabel = "Check now";
+    if (checkInFlight) {
+      btnState = "requesting";
+      btnLabel = "Requesting…";
+    } else if (u?.pending_check) {
+      btnState = "pending";
+      btnLabel = "Scanning…";
+    } else if (nowMs < checkDoneUntil) {
+      btnState = "done";
+      btnLabel = "Checked";
+    } else if (nowMs < checkErrorUntil) {
+      btnState = "error";
+      btnLabel = "Try again";
+    }
+
+    const btn = $("check-now");
+    btn.disabled = btnState === "requesting" || btnState === "pending";
+    btn.dataset.state = btnState;
+    btn.setAttribute("aria-busy", String(btnState === "requesting" || btnState === "pending"));
+    $("check-now-label").textContent = btnLabel;
+
+    const prog = $("check-progress");
+    const progText = $("check-progress-text");
+    if (btnState === "requesting" || btnState === "pending") {
+      prog.hidden = false;
+      if (btnState === "requesting") {
+        progText.textContent = "Requesting fresh scan…";
+      } else {
+        const secs = checkStartedAt ? Math.max(1, Math.round((nowMs - checkStartedAt) / 1000)) : 0;
+        progText.textContent = secs > 0
+          ? `Scanning packages & container digests on host (${secs}s) — usually completes within a minute…`
+          : "Scanning packages & container digests on host — usually completes within a minute…";
+      }
+    } else {
+      prog.hidden = true;
+      progText.textContent = "";
+    }
 
     const setBadge = (id, count, sec) => {
       const b = $(id);
@@ -588,12 +660,18 @@ import sprite from "./icons.svg"
     const sumEl = $("updates-summary");
     if (!u || !u.available) { sumEl.replaceChildren(); return; }
     const chips = [];
-    if (u.packages_security > 0) chips.push(h("span", { class: "chip chip-red" }, `${u.packages_security} security`));
+    const chipBtn = (cls, label, tab, title) => h("button", {
+      type: "button",
+      class: `chip chip-btn ${cls}`.trim(),
+      title: title || `Open ${tab}`,
+      onclick: () => switchSoftwareTab(tab),
+    }, label);
+    if (u.packages_security > 0) chips.push(chipBtn("chip-red", `${u.packages_security} security`, "packages", "View security updates"));
     const regular = Math.max(0, (u.packages_upgradable || 0) - (u.packages_security || 0));
-    if (regular > 0) chips.push(h("span", { class: "chip chip-blue" }, `${regular} ${regular === 1 ? "package" : "packages"}`));
-    if (u.packages_held > 0) chips.push(h("span", { class: "chip" }, `${u.packages_held} held`));
-    if (u.images_changed > 0) chips.push(h("span", { class: "chip chip-blue" }, `${u.images_changed} ${u.images_changed === 1 ? "image" : "images"}`));
-    if (u.images_unavailable > 0) chips.push(h("span", { class: "chip chip-yellow" }, `${u.images_unavailable} unverified`));
+    if (regular > 0) chips.push(chipBtn("chip-blue", `${regular} ${regular === 1 ? "package" : "packages"}`, "packages", "View upgradable packages"));
+    if (u.packages_held > 0) chips.push(chipBtn("", `${u.packages_held} held`, "packages", "View held packages"));
+    if (u.images_changed > 0) chips.push(chipBtn("chip-blue", `${u.images_changed} ${u.images_changed === 1 ? "image" : "images"}`, "images", "View changed Docker images"));
+    if (u.images_unavailable > 0) chips.push(chipBtn("chip-yellow", `${u.images_unavailable} unverified`, "images", "View unverified container images"));
     if (!chips.length) chips.push(h("span", { class: "chip chip-green" }, "Up to date"));
     sumEl.replaceChildren(...chips);
   }
@@ -601,6 +679,9 @@ import sprite from "./icons.svg"
   async function triggerUpdateCheck() {
     if (checkInFlight) return;
     checkInFlight = true;
+    checkStartedAt = Date.now();
+    checkDoneUntil = 0;
+    checkErrorUntil = 0;
     if (data) renderUpdatesHeader(data.updates);
     try {
       const res = await fetch("/api/updates/check", {
@@ -612,10 +693,16 @@ import sprite from "./icons.svg"
       if (res.type === "opaqueredirect" || res.status === 401) { location.href = "/login"; return; }
       const body = await res.json().catch(() => ({}));
       if (res.status === 429) {
+        checkErrorUntil = Date.now() + 2500;
+        scheduleHeaderReset(2600);
         showToast({ title: "Check already requested", description: body.error || "Wait a few seconds before checking again.", type: "warning", duration: 5000 });
         return;
       }
       if (!res.ok) throw new Error(body.error || String(res.status));
+      if (!body.queued) {
+        checkDoneUntil = Date.now() + 3500;
+        scheduleHeaderReset(3600);
+      }
       showToast({
         title: body.queued ? "Update check requested" : "Runtimes refreshed",
         description: body.queued ? "Host package and image scan runs within a minute." : "Runtime versions and EOL data refreshed.",
@@ -624,6 +711,8 @@ import sprite from "./icons.svg"
       });
       await refresh();
     } catch (err) {
+      checkErrorUntil = Date.now() + 2500;
+      scheduleHeaderReset(2600);
       showToast({ title: "Update check failed", description: err.message || "Could not request check.", type: "error", duration: 6000 });
     } finally {
       checkInFlight = false;
@@ -686,10 +775,16 @@ import sprite from "./icons.svg"
   }
 
   function renderPackagesTable(el, u) {
+    const counts = $("pkg-counts");
     if (!u || !u.available) {
+      counts.textContent = "";
       el.replaceChildren(h("p", { class: "muted pad" }, "Host package inventory is not available yet. Run deploy/host-snapshot.sh on the host to collect APT packages."));
       return;
     }
+    const countParts = [`${u.packages_total} installed`, `${u.packages_upgradable} upgradable`];
+    if (u.packages_security > 0) countParts.push(`${u.packages_security} security`);
+    counts.textContent = countParts.join(" · ");
+
     if (pkgScope === "all" && allPackagesCache.checked !== u.checked && !allPackagesCache.loading && !allPackagesCache.error) {
       loadAllPackages();
     }
@@ -705,11 +800,24 @@ import sprite from "./icons.svg"
       ? source.filter((p) => p.name.toLowerCase().includes(pkgQuery) || (p.version || "").toLowerCase().includes(pkgQuery) || (p.update || "").toLowerCase().includes(pkgQuery))
       : source;
     if (!filtered.length) {
-      const msg = pkgQuery
-        ? `No packages match "${pkgQuery}".`
-        : pkgScope === "upgradable"
-          ? `All ${u.packages_total} installed APT packages are up to date.`
-          : "No installed APT packages reported.";
+      if (pkgQuery) {
+        el.replaceChildren(h("div", { class: "empty-row pad" },
+          h("span", { class: "muted" }, `No packages match "${pkgQuery}".`),
+          h("button", {
+            type: "button",
+            class: "btn btn-small",
+            onclick: () => {
+              pkgQuery = "";
+              $("pkg-search").value = "";
+              renderVersions(data);
+              $("pkg-search").focus();
+            },
+          }, "Clear filter")));
+        return;
+      }
+      const msg = pkgScope === "upgradable"
+        ? `All ${u.packages_total} installed APT packages are up to date.`
+        : "No installed APT packages reported.";
       el.replaceChildren(h("p", { class: "muted pad" }, msg));
       return;
     }
@@ -751,12 +859,13 @@ import sprite from "./icons.svg"
         let lvl = "green", chip;
         if (im.status === "Tag changed") {
           lvl = "yellow";
-          chip = h("span", { class: "chip chip-blue", title: im.update_digest ? `New digest: ${im.update_digest}` : undefined }, "Tag changed");
+          chip = h("span", { class: "chip chip-blue", title: im.update_digest ? `New digest: ${im.update_digest}` : "Registry tag digest changed" },
+            im.update ? `Update → ${im.update}` : "Tag changed");
         } else if (im.status === "Current") {
           chip = h("span", { class: "chip chip-green" }, "Current");
         } else if (im.status === "Unavailable") {
           lvl = "yellow";
-          chip = h("span", { class: "chip chip-yellow" }, "Unavailable");
+          chip = h("span", { class: "chip chip-yellow", title: "Registry lookup failed (private image or rate limit) — retries every hour" }, "Unavailable");
         } else {
           chip = h("span", { class: "chip" }, im.status || "–");
         }
@@ -782,15 +891,22 @@ import sprite from "./icons.svg"
     el.replaceChildren(h("table", { class: "vtable hist-table" },
       h("thead", {}, h("tr", {}, ["When", "Type", "Name", "Change"].map((t) => h("th", {}, t)))),
       h("tbody", {}, list.map((ev) => {
-        let change;
-        if (!ev.old && ev.new) change = `Installed ${ev.new}`;
-        else if (ev.old && !ev.new) change = `Removed ${ev.old}`;
-        else change = `${ev.old} → ${ev.new}`;
+        let actionChip, detail;
+        if (!ev.old && ev.new) {
+          actionChip = h("span", { class: "chip chip-green" }, "Installed");
+          detail = ev.new;
+        } else if (ev.old && !ev.new) {
+          actionChip = h("span", { class: "chip chip-red" }, "Removed");
+          detail = ev.old;
+        } else {
+          actionChip = h("span", { class: "chip chip-blue" }, "Updated");
+          detail = `${ev.old} → ${ev.new}`;
+        }
         return h("tr", {},
           h("td", { class: "muted", title: clock(ev.ts, true) }, ago(ev.ts)),
-          h("td", {}, h("span", { class: "chip" }, ev.group)),
+          h("td", {}, h("span", { class: "sw" }, actionChip, h("span", { class: "chip" }, ev.group))),
           h("td", { class: "mono" }, ev.name),
-          h("td", { class: "mono" }, change));
+          h("td", { class: "mono" }, detail));
       }))));
   }
 
@@ -858,6 +974,12 @@ import sprite from "./icons.svg"
     badge.hidden = unread === 0;
     badge.textContent = unread > 99 ? "99+" : String(unread);
     $("bell").setAttribute("aria-label", `Activity, ${unread} unread`);
+    const markBtn = $("mark-read");
+    if (markBtn) {
+      const flashing = Date.now() < markReadFlashUntil;
+      markBtn.disabled = unread === 0 && !flashing;
+      markBtn.replaceChildren(icon("checks"), flashing ? " All read" : " Mark all read");
+    }
     $("activity-list").replaceChildren(...(list.length ? list.map((e) =>
       h("li", { class: `ev ev-${e.kind}${e.id > seen ? " unread" : ""}` },
         h("span", { class: "ev-icon" }, icon(EVENT_ICON[e.kind] || "info")),
@@ -915,7 +1037,9 @@ import sprite from "./icons.svg"
     $("mark-read").addEventListener("click", () => {
       seen = (data && data.activity && data.activity[0] && data.activity[0].id) || seen;
       store.set("monitor-seen", seen);
+      markReadFlashUntil = Date.now() + 1500;
       renderActivity((data && data.activity) || []);
+      setTimeout(() => { if (data) renderActivity(data.activity || []); }, 1550);
     });
     const desk = $("desktop");
     const canNotify = "Notification" in window;
@@ -999,8 +1123,9 @@ import sprite from "./icons.svg"
 
   // Shortcut hint as separate keycaps: ⌘ K on Apple platforms, Ctrl K elsewhere.
   function keycaps(shortcut) {
-    const text = formatShortcut(shortcut);
-    return (text.includes("+") ? text.split("+") : [...text]).map((k) => h("kbd", { class: "key" }, k));
+    const text = formatShortcut(shortcut).replace(/[\u2066-\u2069]/g, "");
+    const parts = text.includes("+") ? text.split("+") : [...text];
+    return parts.filter(Boolean).map((k) => h("kbd", { class: "key" }, k));
   }
 
   function setupPalette() {

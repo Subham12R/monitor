@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,5 +148,65 @@ func TestUpdatesAPIEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("repeat POST /api/updates/check = %d, want 429", rec.Code)
+	}
+}
+
+func TestStaticAssetCacheBusting(t *testing.T) {
+	sessions := auth.NewSessions(time.Hour)
+	sess, err := sessions.Create("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Deps{
+		Sessions: sessions,
+		Version:  "latest",
+		Deployed: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	cookie := &http.Cookie{Name: cookieName, Value: sess.Token}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	cssRe := regexp.MustCompile(`/static/style\.css\?v=([0-9a-f]{10})`)
+	jsRe := regexp.MustCompile(`/static/app\.js\?v=([0-9a-f]{10})`)
+	cssMatch := cssRe.FindStringSubmatch(body)
+	jsMatch := jsRe.FindStringSubmatch(body)
+	if cssMatch == nil || jsMatch == nil {
+		t.Fatalf("expected 10-hex cache-busted asset URLs in index.html, got:\n%s", body)
+	}
+
+	// Valid hash gets immutable caching.
+	req = httptest.NewRequest(http.MethodGet, "/static/app.js?v="+jsMatch[1], nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /static/app.js?v=%s = %d", jsMatch[1], rec.Code)
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Errorf("Cache-Control with matching hash = %q, want immutable", cc)
+	}
+
+	// Missing or mismatched version gets no-store.
+	for _, target := range []string{"/static/app.js", "/static/app.js?v=latest", "/static/style.css?v=wrong"} {
+		req = httptest.NewRequest(http.MethodGet, target, nil)
+		req.AddCookie(cookie)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", target, rec.Code)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control for %s = %q, want no-store", target, cc)
+		}
 	}
 }
