@@ -19,6 +19,7 @@ function globe(canvas) {
     atlas.drawImage(texture, 0, 0, map.width, map.height);
     colors = atlas.getImageData(0, 0, map.width, map.height).data;
     draw();
+    canvas.classList.add("textured");
   };
   texture.src = earth;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -44,12 +45,14 @@ function globe(canvas) {
       const lon = Math.atan2(u, z*cos - v*sin) / rad;
       const light = Math.max(0, 0.68 + 0.42*u - 0.27*z);
       const threshold = (bayer[(y%4)*4 + x%4] + 0.5) / 16;
-      const rim = Math.max(0, 1 - z*5);
-      const ocean = threshold < Math.min(0.85, light + 0.18) ? [14, 68+light*96, 154+light*112, 220] : [0,0,0,0];
-      const ground = threshold < Math.min(0.91, light + 0.4) ? 0.9 + light*0.6 : 0;
-      const edge = [124,205,255,215];
-      pixels.push({offset: (y*w+x)*4, row: Math.floor((90-lat)*4)*1440,
-        col: Math.floor((180+lon)*4), ocean: threshold < rim ? edge : ocean, ground});
+      const north = Math.abs(lat - Math.round(lat/15)*15);
+      const scale = radius * rad;
+      pixels.push({
+        offset: (y*w+x)*4, row: Math.floor((90-lat)*4)*1440, col: (180+lon)*4,
+        parallel: north * scale * z, meridianScale: scale * Math.cos(lat*rad) * z,
+        rim: (1 - Math.hypot(u,v)) * radius,
+        light, threshold,
+      });
     }
     draw();
   }
@@ -57,22 +60,30 @@ function globe(canvas) {
   function draw() {
     if (!frame) return;
     const center = 39 + elapsed / 200;
-    const shift = Math.floor(center*4) % 1440;
+    const shift = (center*4) % 1440;
     for (const p of pixels) {
-      const index = p.row + (p.col + shift) % 1440;
-      const k = index*4, j = p.offset;
-      if (mask[k+3] <= 127) {
-        frame.data.set(p.ocean, j);
-      } else if (!p.ground) {
-        frame.data[j+3] = 0;
-      } else {
-        // The coastline mask is finer than the texture. Avoid blue fringes on land.
-        const coast = !colors || colors[k+2] > colors[k+1] * 1.3;
-        frame.data[j] = (coast ? 95 : colors[k]) * p.ground + 12;
-        frame.data[j+1] = (coast ? 136 : colors[k+1]) * p.ground + 23;
-        frame.data[j+2] = (coast ? 76 : colors[k+2]) * p.ground + 16;
-        frame.data[j+3] = 255;
+      const longitude = (p.col + shift) % 1440;
+      const k = (p.row + Math.floor(longitude))*4 + 3;
+      const j = p.offset;
+      const landPixel = mask[k] > 127;
+      const shore = landPixel && (mask[k-4] < 128 || mask[k+4] < 128 ||
+        mask[k-5760] < 128 || mask[k+5760] < 128);
+      const meridian = Math.abs(longitude - Math.round(longitude/60)*60) * p.meridianScale / 4;
+      const grid = Math.max(0, 1 - Math.min(p.parallel, meridian, p.rim));
+      const dot = p.threshold < (landPixel ? 0.24 + p.light*0.29 : 0.06 + p.light*0.15);
+      let r = 55, g = 153, b = 241;
+      if (landPixel && colors) {
+        const coast = colors[k-1] > colors[k-2] * 1.3;
+        const brightness = 1.08 + p.light*0.62;
+        r = (coast ? 92 : colors[k-3]) * brightness + 12;
+        g = (coast ? 145 : colors[k-2]) * brightness + 25;
+        b = (coast ? 85 : colors[k-1]) * brightness + 20;
       }
+      const line = shore ? 0.58 : grid*0.56;
+      frame.data[j] = r + (162-r)*line;
+      frame.data[j+1] = g + (218-g)*line;
+      frame.data[j+2] = b + (245-b)*line;
+      frame.data[j+3] = Math.max(shore ? 210 : 0, grid*125, dot ? (landPixel ? 226 : 137) : 0);
     }
     ctx.putImageData(frame, 0, 0);
   }
