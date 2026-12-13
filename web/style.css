@@ -193,7 +193,15 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
 /* footer */
 .footer a { color: var(--text); text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
 .footer a:hover { color: var(--green); }
-#globe { display: block; width: min(100%, 1240px); height: clamp(138px, 20vw, 248px); margin: -22px auto 0; image-rendering: pixelated; pointer-events: none; }
+#globe {
+  display: block;
+  width: min(78vw, 300px);
+  aspect-ratio: 1;
+  margin: -24px auto 24px;
+  color: var(--text);
+  pointer-events: none;
+  transition: opacity 650ms ease;
+}
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; font-size: 12.5px; padding: 4px 2px; }
 .tls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip-red { color: var(--red); border-color: var(--red); }
@@ -519,5 +527,4 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
   .banner, .banner-head, .comp-row, .cert-row, .group-head { transition: background-color 220ms ease, border-color 220ms ease; }
   @keyframes loading-pulse { from { opacity: .52; } to { opacity: 1; } }
 }
-#globe { transition: opacity 650ms ease, filter 650ms ease; }
-.page[aria-busy="true"] + #globe, #globe:not(.textured) { opacity: .3; filter: grayscale(1); }
+.page[aria-busy="true"] + #globe { opacity: .3; }
