@@ -19,7 +19,7 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
 **VPS**
 - Linux on x86_64 or arm64 (Ubuntu 22.04+ or Debian 12+ tested), with about 100 MB of RAM and 200 MB of disk for Monitor.
 - Docker Engine 24+ with the Compose v2 plugin (`docker compose version`).
-- cron, for `deploy/host-snapshot.sh` (PM2 list and runtime versions).
+- cron, for `deploy/host-snapshot.sh` (PM2 list, runtime versions, and `deploy/updates.py` host inventory using `python3` / `python3-apt`, standard on Ubuntu).
 - Outbound HTTPS to Cloudflare (the tunnel), `ghcr.io`, `endoflife.date` and Discord. No inbound ports are needed for Monitor.
 - Inbound SSH from GitHub's runners, but only if you want automatic deploys (`VPS_*` secrets).
 
@@ -52,7 +52,7 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
    sudo mkdir -p /opt/monitor/deploy /var/lib/monitor && sudo chown -R deploy: /opt/monitor /var/lib/monitor
    # from your machine:
    scp docker-compose.yml monitor.example.yaml .env.example deploy@VPS:/opt/monitor/
-   scp deploy/deploy.sh deploy/host-snapshot.sh deploy@VPS:/opt/monitor/deploy/
+   scp deploy/deploy.sh deploy/host-snapshot.sh deploy/updates.py deploy@VPS:/opt/monitor/deploy/
    ```
 3. For manual private package pulls, log in with the `read:packages` token:
    ```bash
@@ -77,7 +77,8 @@ git tag v1.2.0 ──► Image ──► :1.2.0, :1.2, :sha-…  ──► deplo
    * * * * * /opt/monitor/deploy/host-snapshot.sh
    ```
    That user needs write access to `/var/lib/monitor`. In `monitor.yaml`, set `pm2.enabled: true` if you use PM2.
-   `pm2.file` and `versions.file` already point at `/run/host`.
+   `pm2.file`, `versions.file`, and `updates.file` already point at `/run/host`, and `deploy/deploy.sh` creates `.monitor-requests/check` mounted at `/run/monitor-check` so the dashboard's **Check now** button can request an immediate host scan.
+   To receive Discord alerts for outages, new security/package/image updates, and required reboots, set `MONITOR_DISCORD_WEBHOOK` in `.env` and keep `update` and `reboot` in `alerts.notify_on` in `monitor.yaml`.
 6. Cloudflare (dashboard):
    - **Tunnel**: Zero Trust → Networks → Tunnels → create `monitor`. Add the public hostname
      `monitor.<your-domain>` → `http://localhost:8080`. Put the token in `CLOUDFLARE_TUNNEL_TOKEN` and set

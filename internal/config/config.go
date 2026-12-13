@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ type Config struct {
 	LiveKit  []LiveKitTarget   `yaml:"livekit"`
 	TLS      TLSConfig         `yaml:"tls"`
 	Versions VersionsConfig    `yaml:"versions"`
+	Updates  UpdatesConfig     `yaml:"updates"`
 	Groups   map[string]string `yaml:"groups"`
 	Auth     AuthConfig        `yaml:"auth"`
 	Alerts   AlertConfig       `yaml:"alerts"`
@@ -116,6 +118,12 @@ type VersionsConfig struct {
 	File string `yaml:"file"`
 }
 
+type UpdatesConfig struct {
+	Enabled     bool   `yaml:"enabled"`
+	File        string `yaml:"file"`
+	RequestFile string `yaml:"request_file"`
+}
+
 // VersionCommand runs Cmd and reads the first dotted version number from its output.
 // Product is the endoflife.date product id used for end-of-life checks ("" skips them).
 type VersionCommand struct {
@@ -147,7 +155,7 @@ type AuthConfig struct {
 type AlertConfig struct {
 	Cooldown time.Duration `yaml:"cooldown"`
 	// NotifyOn picks which activity goes to Discord: down, recovery, degraded,
-	// restart, deploy, appeared, gone, login, eol.
+	// restart, deploy, appeared, gone, login, lockout, update, reboot.
 	NotifyOn []string `yaml:"notify_on"`
 }
 
@@ -163,8 +171,9 @@ func Default() *Config {
 		PM2:       PM2Config{Command: []string{"pm2", "jlist"}},
 		TLS:       TLSConfig{WarnDays: 21, CritDays: 7, CheckEvery: time.Hour},
 		Versions:  VersionsConfig{Enabled: true, EOLCheck: true},
+		Updates:   UpdatesConfig{Enabled: true},
 		Auth:      AuthConfig{SessionTTL: 12 * time.Hour, TrustCFConnectingIP: true},
-		Alerts:    AlertConfig{Cooldown: 10 * time.Minute, NotifyOn: []string{"down", "recovery", "login"}},
+		Alerts:    AlertConfig{Cooldown: 10 * time.Minute, NotifyOn: []string{"down", "recovery", "login", "update", "reboot"}},
 	}
 }
 
@@ -285,6 +294,14 @@ func (c *Config) resolve() error {
 	}
 	if len(c.Versions.Commands) == 0 {
 		c.Versions.Commands = DefaultVersionCommands
+	}
+	if c.Updates.Enabled && c.Updates.File == "" && c.Versions.File != "" {
+		c.Updates.File = filepath.Join(filepath.Dir(c.Versions.File), "updates.json")
+	}
+	if c.Updates.Enabled && c.Updates.RequestFile == "" {
+		if _, err := os.Stat("/run/monitor-check"); err == nil {
+			c.Updates.RequestFile = "/run/monitor-check"
+		}
 	}
 	if c.TLS.CritDays <= 0 || c.TLS.WarnDays < c.TLS.CritDays {
 		return errors.New("tls: need 0 < crit_days <= warn_days")

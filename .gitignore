@@ -9,3 +9,5 @@ dev/pm2/node_modules/
 dev/pm2/package*.json
 
 web/build/node_modules/
+
+.monitor-requests/

@@ -22,6 +22,7 @@ services:
       MONITOR_CONFIG: /etc/monitor/monitor.yaml
     volumes:
       - monitor-data:/data
+      - ./.monitor-requests/check:/run/monitor-check
       - ./monitor.yaml:/etc/monitor/monitor.yaml:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro

@@ -78,6 +78,13 @@ versions:
   #   - { name: node, product: nodejs, cmd: "node --version" }
   #   - { name: python, product: python, cmd: "python3 --version" }
 
+# Host package inventory, security updates, Docker image tag updates, reboot
+# detection and update history written by deploy/updates.py (via host-snapshot.sh).
+updates:
+  enabled: true
+  file: /run/host/updates.json
+  request_file: /run/monitor-check
+
 # Put targets into named groups on the status page (default: grouped by kind,
 # containers by Compose project). Keys are target ids: http:<name>, docker:<container>, pm2:<name>, ...
 groups:
@@ -94,6 +101,6 @@ auth:
 alerts:
   cooldown: 10m                               # at most one "down" alert per target per 10 min
   # Which activity goes to Discord. Kinds: down, recovery, degraded, restart,
-  # deploy, appeared, gone, login, lockout. Everything is always kept in the
+  # deploy, appeared, gone, login, lockout, update, reboot. Everything is always kept in the
   # in-app activity feed.
-  notify_on: [down, recovery, login]
+  notify_on: [down, recovery, login, update, reboot]

@@ -17,6 +17,7 @@ import (
 	"monitor/internal/auth"
 	"monitor/internal/engine"
 	"monitor/internal/store"
+	"monitor/internal/updates"
 	assets "monitor/web"
 )
 
@@ -27,6 +28,7 @@ const genericLoginError = "Sign-in failed. Check your password and try again in 
 type Deps struct {
 	Engine           *engine.Engine
 	Store            *store.Store
+	Updates          *updates.Reader
 	Sessions         *auth.Sessions
 	Limiter          *auth.Limiter
 	Turnstile        *auth.Turnstile
@@ -70,6 +72,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /{$}", s.requireSession(http.HandlerFunc(s.index)))
 	mux.Handle("GET /api/status", s.requireSession(http.HandlerFunc(s.apiStatus)))
 	mux.Handle("GET /api/history", s.requireSession(http.HandlerFunc(s.apiHistory)))
+	mux.Handle("GET /api/packages", s.requireSession(http.HandlerFunc(s.apiPackages)))
+	mux.Handle("POST /api/updates/check", s.requireSession(http.HandlerFunc(s.apiUpdatesCheck)))
 	mux.Handle("POST /logout", s.requireSession(http.HandlerFunc(s.logout)))
 	mux.Handle("/", s.requireSession(http.NotFoundHandler()))
 

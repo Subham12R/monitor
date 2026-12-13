@@ -102,6 +102,22 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 18px; overflow: hidden; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .panel-head .muted { text-align: right; }
+.panel-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.panel-actions .btn .ic { width: 15px; height: 15px; }
+.btn:disabled { opacity: 0.55; cursor: wait; }
+
+/* reboot banner */
+.reboot-banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 18px; margin-bottom: 18px;
+  background: var(--yellow-soft); border: 1px solid var(--yellow); border-radius: var(--radius);
+}
+.reboot-banner[hidden] { display: none; }
+.reboot-banner .sicon { margin-top: 2px; flex: none; }
+.reboot-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.reboot-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.reboot-sub { font-size: 12.5px; }
+.chip-inline { margin-left: 8px; }
 
 /* host */
 .host-body { display: flex; flex-wrap: wrap; gap: 18px 28px; padding: 16px 18px; align-items: center; }
@@ -387,6 +403,20 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
 .vtable .sicon { width: 16px; height: 16px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 
+/* software & updates bar */
+.software-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.updates-summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tab-badge { display: inline-grid; place-items: center; min-width: 18px; height: 17px; padding: 0 5px; margin-left: 5px; border-radius: 999px; font-size: 11px; font-weight: 650; line-height: 1; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); }
+.seg-item[data-checked] .tab-badge { background: var(--accent-text); color: var(--accent); border-color: transparent; }
+.tab-badge.sec { background: var(--red); color: #fff; border-color: transparent; }
+.tab-badge[hidden] { display: none; }
+.pkg-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
+.pkg-toolbar[hidden] { display: none; }
+.pkg-search { flex: 1; min-width: 180px; font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; }
+.pkg-search:focus { outline: 2px solid var(--green); outline-offset: 0; border-color: transparent; }
+.pkg-search::placeholder { color: var(--muted); }
+.table-foot { padding: 10px 18px; border-top: 1px solid var(--line); font-size: 12.5px; background: var(--panel-2); }
+
 /* detail controls */
 .detail-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 12px; }
 /* ui-segmented-control */
@@ -488,11 +518,21 @@ h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
   .vtable td { padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
   .vtable td:last-child { grid-column: 2; grid-row: 1; justify-self: end; }
   .vtable td:last-child .chip { white-space: normal; max-width: 42vw; }
-  .vtable td:nth-child(n+2):nth-child(-n+4) { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; }
+  .vtable td:nth-child(n+2):not(:last-child) { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; }
   .vtable td::before { color: var(--muted); font: 12px/1.45 system-ui, sans-serif; }
   .vtable td:nth-child(2)::before { content: "Installed"; }
   .vtable td:nth-child(3)::before { content: "Latest release"; }
   .vtable td:nth-child(4)::before { content: "End of life"; }
+  .pkg-table td:nth-child(2)::before { content: "Installed"; }
+  .pkg-table td:nth-child(3)::before { content: "Available"; }
+  .img-table td:nth-child(2)::before { content: "Image"; }
+  .img-table td:nth-child(3)::before { content: "Running"; }
+  .img-table td:nth-child(4)::before { content: "Status"; }
+  .hist-table td:nth-child(2) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .hist-table td:nth-child(2)::before { content: none; }
+  .hist-table td:nth-child(3)::before { content: "Name"; }
+  .hist-table td:last-child { grid-column: 1 / -1; justify-self: start; display: flex; justify-content: space-between; width: 100%; gap: 8px; }
+  .hist-table td:last-child::before { content: "Change"; }
   .sw { flex-wrap: wrap; }
 }
 

@@ -45,6 +45,17 @@ func NewVersions(cfg config.VersionsConfig, docker *Docker) *Versions {
 	return v
 }
 
+// Refresh drops cached runtime versions and end-of-life data so the next Collect re-reads them.
+func (v *Versions) Refresh() {
+	v.mu.Lock()
+	v.at = time.Time{}
+	v.cache = nil
+	v.mu.Unlock()
+	if v.eol != nil {
+		v.eol.Clear()
+	}
+}
+
 var versionRe = regexp.MustCompile(`\d+(?:\.\d+)+`)
 
 func (v *Versions) Collect(ctx context.Context) []model.Result {
@@ -173,6 +184,13 @@ type eolCycle struct {
 func NewEOL(onUpdate func()) *EOL {
 	return &EOL{client: &http.Client{Timeout: 15 * time.Second}, onUpdate: onUpdate,
 		cache: map[string]eolEntry{}, inflight: map[string]bool{}}
+}
+
+// Clear drops all cached endoflife.date responses.
+func (e *EOL) Clear() {
+	e.mu.Lock()
+	e.cache = map[string]eolEntry{}
+	e.mu.Unlock()
 }
 
 func rawString(r json.RawMessage) string {

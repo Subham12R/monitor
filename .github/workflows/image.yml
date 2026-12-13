@@ -143,7 +143,7 @@ jobs:
             -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
             -o ControlMaster=auto -o ControlPersist=30 -S "$RUNNER_TEMP/monitor.sock" "$target")
           echo "Copying compose file and scripts"
-          tar -cf - docker-compose.yml deploy/deploy.sh deploy/host-snapshot.sh |
+          tar -cf - docker-compose.yml deploy/deploy.sh deploy/host-snapshot.sh deploy/updates.py |
             "${remote[@]}" "mkdir -p '$DIR/deploy' && tar -xf - -C '$DIR' && chmod +x '$DIR'/deploy/*.sh"
 
           echo "Starting deployment"

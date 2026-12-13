@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="csrf-token" content="{{.CSRF}}">
 <!-- ui-sdk: no style nonce, so it adopts constructed style sheets (allowed by style-src 'self'). -->
 <meta property="csp-nonce">
 <title>Monitor</title>
@@ -115,6 +116,8 @@
     <p id="banner-sub" class="banner-sub">First results arrive within 15 seconds.</p>
   </section>
 
+  <div id="reboot-banner" class="reboot-banner" hidden role="status"></div>
+
   <section id="host" class="panel host" aria-label="Server">
       <div class="skeleton" aria-hidden="true"><i></i><i></i></div>
     </section>
@@ -137,7 +140,34 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>Runtimes &amp; versions</h2><span class="muted">Ubuntu APT and endoflife.date</span></div>
+    <div class="panel-head">
+      <h2><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>Software &amp; updates</h2>
+      <div class="panel-actions">
+        <span id="updates-meta" class="muted">Ubuntu APT and endoflife.date</span>
+        <button id="check-now" class="btn btn-small" type="button">
+          <svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>
+          <span id="check-now-label">Check now</span>
+        </button>
+      </div>
+    </div>
+    <div class="software-bar">
+      <ui-segmented-control id="software-tabs" class="seg" aria-label="Software sections" default-value="runtimes">
+        <ui-segmented-control-indicator class="seg-indicator"></ui-segmented-control-indicator>
+        <ui-segmented-control-item class="seg-item" value="runtimes">Runtimes</ui-segmented-control-item>
+        <ui-segmented-control-item class="seg-item" value="packages">Packages <span id="tab-badge-packages" class="tab-badge" hidden></span></ui-segmented-control-item>
+        <ui-segmented-control-item class="seg-item" value="images">Docker images <span id="tab-badge-images" class="tab-badge" hidden></span></ui-segmented-control-item>
+        <ui-segmented-control-item class="seg-item" value="history">History <span id="tab-badge-history" class="tab-badge" hidden></span></ui-segmented-control-item>
+      </ui-segmented-control>
+      <div id="updates-summary" class="updates-summary"></div>
+    </div>
+    <div id="pkg-toolbar" class="pkg-toolbar" hidden>
+      <input id="pkg-search" class="pkg-search" type="search" placeholder="Filter packages…" aria-label="Filter installed packages" autocomplete="off" spellcheck="false">
+      <ui-segmented-control id="pkg-scope" class="seg" aria-label="Package filter" default-value="upgradable">
+        <ui-segmented-control-indicator class="seg-indicator"></ui-segmented-control-indicator>
+        <ui-segmented-control-item class="seg-item" value="upgradable">Upgradable</ui-segmented-control-item>
+        <ui-segmented-control-item class="seg-item" value="all">All installed</ui-segmented-control-item>
+      </ui-segmented-control>
+    </div>
     <div id="versions">
       <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     </div>

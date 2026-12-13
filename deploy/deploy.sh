@@ -9,6 +9,14 @@ cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "deploy: no .env here (copy .env.example)" >&2; exit 1; }
 [ -f monitor.yaml ] || { echo "deploy: no monitor.yaml here (copy monitor.example.yaml)" >&2; exit 1; }
 
+# Only this empty signal file is writable by Monitor. The host reads its mtime.
+mkdir -p .monitor-requests
+chmod 700 .monitor-requests
+if [ ! -f .monitor-requests/check ]; then
+  touch .monitor-requests/check
+fi
+chmod 622 .monitor-requests/check
+
 current="$(sed -n 's/^MONITOR_TAG=//p' .env | tr -d "'\"" | tail -n1)"
 new="${1:-${current:-latest}}"
 

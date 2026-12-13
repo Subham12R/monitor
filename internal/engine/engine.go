@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"monitor/internal/model"
 	"monitor/internal/status"
 	"monitor/internal/store"
+	"monitor/internal/updates"
 )
 
 // Activity kinds. They are also the names used in alerts.notify_on.
@@ -27,6 +30,8 @@ const (
 	EvGone     = "gone"
 	EvLogin    = "login"
 	EvLockout  = "lockout"
+	EvUpdate   = "update"
+	EvReboot   = "reboot"
 )
 
 type Engine struct {
@@ -34,14 +39,24 @@ type Engine struct {
 	eval       *status.Evaluator
 	store      *store.Store
 	alerts     *alert.Discord
+	updates    *updates.Reader
 	notifyOn   map[string]bool
 	interval   time.Duration
 	retention  time.Duration
+	trigger    chan struct{}
 
 	mu      sync.RWMutex
 	snap    Snapshot
 	alerted map[string]bool // targets with an open "down" alert, so recovery gets a message
 	seenRed map[string]bool // targets this process has seen red, to tell old incidents from new ones
+
+	updMu          sync.Mutex
+	updReady       bool
+	lastUpdChecked int64
+	prevSec        map[string]string
+	prevPkg        map[string]string
+	prevImg        map[string]string
+	prevReboot     bool
 }
 
 // Snapshot is the latest verdict for every target.
@@ -56,7 +71,31 @@ func New(cs []collect.Collector, st *store.Store, a *alert.Discord, notifyOn []s
 		on[k] = true
 	}
 	return &Engine{collectors: cs, eval: status.NewEvaluator(), store: st, alerts: a, notifyOn: on,
-		interval: interval, retention: retention, alerted: map[string]bool{}, seenRed: map[string]bool{}}
+		interval: interval, retention: retention, trigger: make(chan struct{}, 1),
+		alerted: map[string]bool{}, seenRed: map[string]bool{}}
+}
+
+// SetUpdates attaches the host updates reader used to detect new package, image and reboot events.
+func (e *Engine) SetUpdates(u *updates.Reader) {
+	e.updates = u
+}
+
+// Trigger wakes Run to execute an immediate poll if one is not already queued.
+func (e *Engine) Trigger() {
+	select {
+	case e.trigger <- struct{}{}:
+	default:
+	}
+}
+
+// RefreshNow clears refreshable collector caches (e.g. runtime versions) and triggers an immediate poll.
+func (e *Engine) RefreshNow() {
+	for _, c := range e.collectors {
+		if r, ok := c.(interface{ Refresh() }); ok {
+			r.Refresh()
+		}
+	}
+	e.Trigger()
 }
 
 func (e *Engine) Snapshot() Snapshot {
@@ -77,6 +116,8 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			e.tick(ctx)
+		case <-e.trigger:
 			e.tick(ctx)
 		case <-p.C:
 			e.prune()
@@ -102,7 +143,8 @@ func (e *Engine) Event(kind, target, name string, lvl model.Level, msg string) {
 		return
 	}
 	icon := map[string]string{EvDown: "🔴", EvRecovery: "🟢", EvDegraded: "🟡", EvRestart: "🔁",
-		EvDeploy: "🚀", EvAppeared: "➕", EvGone: "➖", EvLogin: "🔐", EvLockout: "⛔"}[kind]
+		EvDeploy: "🚀", EvAppeared: "➕", EvGone: "➖", EvLogin: "🔐", EvLockout: "⛔",
+		EvUpdate: "⬆️", EvReboot: "🔄"}[kind]
 	text := icon + " " + msg
 	switch kind {
 	case EvDown:
@@ -194,6 +236,113 @@ func (e *Engine) tick(ctx context.Context) {
 	e.mu.Lock()
 	e.snap = Snapshot{At: now, Statuses: statuses}
 	e.mu.Unlock()
+
+	e.checkUpdates()
+}
+
+func diffMapKeys(prev, cur map[string]string) []string {
+	var changed []string
+	for k, v := range cur {
+		if prev[k] != v {
+			changed = append(changed, k)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+func summarizeNames(names []string, limit int) string {
+	if len(names) <= limit {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:limit], ", "), len(names)-limit)
+}
+
+func (e *Engine) checkUpdates() {
+	if e.updates == nil {
+		return
+	}
+	sum := e.updates.Summary()
+	if !sum.Available {
+		return
+	}
+	sec := map[string]string{}
+	pkg := map[string]string{}
+	for _, p := range sum.Packages {
+		if p.Security {
+			sec[p.Name] = p.Update
+		} else if !p.Held {
+			pkg[p.Name] = p.Update
+		}
+	}
+	img := map[string]string{}
+	imgDesc := map[string]string{}
+	for _, im := range sum.Images {
+		if im.Status == "Tag changed" {
+			img[im.Container] = im.Ref + "@" + im.Update
+			imgDesc[im.Container] = fmt.Sprintf("%s (%s)", im.Container, im.Ref)
+		}
+	}
+
+	e.updMu.Lock()
+	if !e.updReady {
+		e.updReady = true
+		e.lastUpdChecked = sum.Checked
+		e.prevSec, e.prevPkg, e.prevImg, e.prevReboot = sec, pkg, img, sum.Reboot
+		e.updMu.Unlock()
+		return
+	}
+	if sum.Checked == e.lastUpdChecked {
+		e.updMu.Unlock()
+		return
+	}
+	newSec := diffMapKeys(e.prevSec, sec)
+	newPkg := diffMapKeys(e.prevPkg, pkg)
+	newImg := diffMapKeys(e.prevImg, img)
+	prevReboot := e.prevReboot
+
+	e.lastUpdChecked = sum.Checked
+	e.prevSec, e.prevPkg, e.prevImg, e.prevReboot = sec, pkg, img, sum.Reboot
+	e.updMu.Unlock()
+
+	if n := len(newSec); n > 0 {
+		noun := "security update"
+		if n > 1 {
+			noun = "security updates"
+		}
+		e.Event(EvUpdate, "updates:security", "Security updates", model.Yellow,
+			fmt.Sprintf("%d %s available: %s", n, noun, summarizeNames(newSec, 4)))
+	}
+	if n := len(newPkg); n > 0 {
+		noun := "package update"
+		if n > 1 {
+			noun = "package updates"
+		}
+		e.Event(EvUpdate, "updates:packages", "Package updates", model.Green,
+			fmt.Sprintf("%d %s available: %s", n, noun, summarizeNames(newPkg, 4)))
+	}
+	if n := len(newImg); n > 0 {
+		labels := make([]string, len(newImg))
+		for i, k := range newImg {
+			labels[i] = imgDesc[k]
+		}
+		noun := "Docker image update"
+		if n > 1 {
+			noun = "Docker image updates"
+		}
+		e.Event(EvUpdate, "updates:images", "Docker images", model.Yellow,
+			fmt.Sprintf("%d %s available: %s", n, noun, summarizeNames(labels, 4)))
+	}
+	if !prevReboot && sum.Reboot {
+		msg := "Ubuntu reboot required"
+		if len(sum.Reasons) > 0 {
+			msg += " (" + summarizeNames(sum.Reasons, 4) + ")"
+		}
+		e.Event(EvReboot, "updates:reboot", "Host reboot", model.Yellow, msg)
+	} else if prevReboot && !sum.Reboot {
+		e.Event(EvReboot, "updates:reboot", "Host reboot", model.Green,
+			"Ubuntu reboot completed — restart no longer required")
+	}
 }
 
 // diff turns changes between two polls of one target into activity.
@@ -213,6 +362,11 @@ func (e *Engine) diff(p, s status.Status) {
 	case model.KindVersion, model.KindPostgres, model.KindRedis, model.KindMongo:
 		if a, b := p.Info["version"], s.Info["version"]; a != "" && b != "" && a != b {
 			e.Event(EvDeploy, s.ID, s.Name, s.Level, fmt.Sprintf("%s changed version: %s → %s", s.Name, a, b))
+		}
+		if s.Kind == model.KindVersion {
+			if b := s.Info["update"]; b != "" && p.Info["update"] != b {
+				e.Event(EvUpdate, s.ID, s.Name, model.Yellow, fmt.Sprintf("%s update available: %s → %s", s.Name, s.Info["version"], b))
+			}
 		}
 	}
 }

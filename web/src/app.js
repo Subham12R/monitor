@@ -31,6 +31,14 @@ import sprite from "./icons.svg"
   let detailState = null;                 // {id, metric, range}
   let data = null;
   let lastOk = 0;
+  let imageUpdateMap = new Map();
+  let softwareTab = "runtimes";
+  let pkgScope = "upgradable";
+  let pkgQuery = "";
+  let allPackagesCache = { checked: -1, list: null, loading: false, error: false };
+  let checkInFlight = false;
+  let wasPendingCheck = false;
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const page = document.querySelector(".page");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   function reveal(el, delay = 0) {
@@ -394,12 +402,16 @@ import sprite from "./icons.svg"
     const open = detailState && detailState.id === c.id;
     const usage = c.kind === "docker" && c.info?.state === "running";
     const restarts = c.metrics && c.metrics.restarts;
+    const imgUpd = c.kind === "docker" ? imageUpdateMap.get(c.name) : null;
     return h("div", { class: `comp${open ? " open" : ""}`, "data-id": c.id },
       h("div", { class: "comp-row", "aria-expanded": String(open), ...activate(() => openDetail(c)) },
         h("div", { class: "comp-main" },
           statusIcon(c.level),
           h("span", { class: "comp-name", title: c.name }, c.name),
           h("span", { class: "comp-kind" }, kindIcon(c.kind), KIND_LABEL[c.kind] || c.kind),
+          imgUpd?.status === "Tag changed"
+            ? h("span", { class: "chip chip-blue", title: imgUpd.update_digest ? `New digest: ${imgUpd.update_digest}` : "Registry tag digest changed" }, "Update available")
+            : null,
           restarts ? h("span", { class: "chip", title: "Restart count" }, icon("history"), num(restarts)) : null,
           pqBadge(c.info),
           usage ? null : h("span", { class: "comp-metric" }, keyMetric(c)),
@@ -455,6 +467,7 @@ import sprite from "./icons.svg"
     const m = host.metrics || {};
     const cores = m.cores || 1;
     const open = detailState && detailState.id === host.id;
+    const upd = data?.updates;
     el.dataset.id = host.id;
     el.replaceChildren(
       h("div", { class: "panel-head" },
@@ -472,8 +485,31 @@ import sprite from "./icons.svg"
           h("dt", {}, icon("wifi"), "Network in / out"), h("dd", {}, `${rate(m.net_in_bps)} / ${rate(m.net_out_bps)}`),
           h("dt", {}, icon("zap"), "Load 1 / 5 / 15"), h("dd", {}, `${num(m.load1, 2)} / ${num(m.load5, 2)} / ${num(m.load15, 2)} on ${num(cores)} cores`),
           h("dt", {}, icon("disk"), "Disk free"), h("dd", {}, m.disk_free_gb != null ? `${num(m.disk_free_gb, 1)} GB` : "–"),
+          upd?.available && upd.kernel
+            ? [h("dt", {}, icon("server"), "Kernel"), h("dd", {}, upd.kernel, upd.reboot ? h("span", { class: "chip chip-yellow chip-inline" }, "Reboot required") : null)]
+            : null,
           h("dt", {}, icon("chart"), "CPU, last 24 h"), h("dd", {}, sparkline(host.spark, 140, 24)))),
       ...(open ? [detail(host)] : []));
+  }
+
+  function renderReboot(u) {
+    const el = $("reboot-banner");
+    if (!u || !u.reboot) {
+      el.hidden = true;
+      el.replaceChildren();
+      return;
+    }
+    const reasons = u.reasons || [];
+    el.hidden = false;
+    el.replaceChildren(
+      statusIcon("yellow"),
+      h("div", { class: "reboot-text" },
+        h("div", { class: "reboot-title" },
+          h("strong", {}, "Ubuntu reboot required"),
+          u.kernel ? h("span", { class: "chip" }, `Kernel ${u.kernel}`) : null,
+          ...reasons.slice(0, 5).map((r) => h("span", { class: "chip chip-yellow" }, r)),
+          reasons.length > 5 ? h("span", { class: "muted" }, `+${reasons.length - 5} more`) : null),
+        h("div", { class: "muted reboot-sub" }, "Manual reboot needed — updates and restarts are never run automatically.")));
   }
 
   function renderCerts(list) {
@@ -495,8 +531,128 @@ import sprite from "./icons.svg"
     }));
   }
 
-  function renderVersions(d) {
-    const el = $("versions");
+  async function loadAllPackages() {
+    const checked = data?.updates?.checked || 0;
+    if (allPackagesCache.loading) return;
+    if (allPackagesCache.list && allPackagesCache.checked === checked) return;
+    allPackagesCache.loading = true;
+    allPackagesCache.error = false;
+    if (data) renderVersions(data);
+    try {
+      const res = await fetch("/api/packages", { credentials: "same-origin", redirect: "manual", headers: { Accept: "application/json" } });
+      if (res.type === "opaqueredirect" || res.status === 401) { location.href = "/login"; return; }
+      if (!res.ok) throw new Error(String(res.status));
+      const j = await res.json();
+      allPackagesCache = { checked: j.checked || checked, list: j.packages || [], loading: false, error: false };
+    } catch {
+      allPackagesCache.loading = false;
+      allPackagesCache.error = true;
+    }
+    if (data) renderVersions(data);
+  }
+
+  function renderUpdatesHeader(u) {
+    const meta = $("updates-meta");
+    if (u && u.available && u.checked) {
+      meta.textContent = `Checked ${ago(u.checked)}`;
+      const parts = [`Host scan: ${clock(u.checked, true)}`];
+      if (u.indexes) parts.push(`APT indexes: ${clock(u.indexes, true)}`);
+      if (u.errors && u.errors.length) parts.push(`Scan errors: ${u.errors.join(", ")}`);
+      meta.title = parts.join(" · ");
+    } else {
+      meta.textContent = "Ubuntu APT and endoflife.date";
+      meta.removeAttribute("title");
+    }
+
+    const pending = Boolean(checkInFlight || u?.pending_check);
+    const btn = $("check-now");
+    btn.disabled = pending;
+    $("check-now-label").textContent = pending ? "Checking…" : "Check now";
+
+    if (wasPendingCheck && u && !u.pending_check) {
+      showToast({ title: "Software & image check complete", type: "success", duration: 4000 });
+    }
+    wasPendingCheck = Boolean(u?.pending_check);
+
+    const setBadge = (id, count, sec) => {
+      const b = $(id);
+      if (!count) { b.hidden = true; b.textContent = ""; b.className = "tab-badge"; return; }
+      b.hidden = false;
+      b.textContent = String(count);
+      b.className = sec ? "tab-badge sec" : "tab-badge";
+    };
+    setBadge("tab-badge-packages", u?.available ? u.packages_upgradable : 0, (u?.packages_security || 0) > 0);
+    setBadge("tab-badge-images", u?.available ? u.images_changed : 0, false);
+    setBadge("tab-badge-history", u?.available ? (u.history || []).length : 0, false);
+
+    const sumEl = $("updates-summary");
+    if (!u || !u.available) { sumEl.replaceChildren(); return; }
+    const chips = [];
+    if (u.packages_security > 0) chips.push(h("span", { class: "chip chip-red" }, `${u.packages_security} security`));
+    const regular = Math.max(0, (u.packages_upgradable || 0) - (u.packages_security || 0));
+    if (regular > 0) chips.push(h("span", { class: "chip chip-blue" }, `${regular} ${regular === 1 ? "package" : "packages"}`));
+    if (u.packages_held > 0) chips.push(h("span", { class: "chip" }, `${u.packages_held} held`));
+    if (u.images_changed > 0) chips.push(h("span", { class: "chip chip-blue" }, `${u.images_changed} ${u.images_changed === 1 ? "image" : "images"}`));
+    if (u.images_unavailable > 0) chips.push(h("span", { class: "chip chip-yellow" }, `${u.images_unavailable} unverified`));
+    if (!chips.length) chips.push(h("span", { class: "chip chip-green" }, "Up to date"));
+    sumEl.replaceChildren(...chips);
+  }
+
+  async function triggerUpdateCheck() {
+    if (checkInFlight) return;
+    checkInFlight = true;
+    if (data) renderUpdatesHeader(data.updates);
+    try {
+      const res = await fetch("/api/updates/check", {
+        method: "POST",
+        credentials: "same-origin",
+        redirect: "manual",
+        headers: { "X-CSRF-Token": csrfToken, Accept: "application/json" },
+      });
+      if (res.type === "opaqueredirect" || res.status === 401) { location.href = "/login"; return; }
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 429) {
+        showToast({ title: "Check already requested", description: body.error || "Wait a few seconds before checking again.", type: "warning", duration: 5000 });
+        return;
+      }
+      if (!res.ok) throw new Error(body.error || String(res.status));
+      showToast({
+        title: body.queued ? "Update check requested" : "Runtimes refreshed",
+        description: body.queued ? "Host package and image scan runs within a minute." : "Runtime versions and EOL data refreshed.",
+        type: "info",
+        duration: 5000,
+      });
+      await refresh();
+    } catch (err) {
+      showToast({ title: "Update check failed", description: err.message || "Could not request check.", type: "error", duration: 6000 });
+    } finally {
+      checkInFlight = false;
+      if (data) renderUpdatesHeader(data.updates);
+    }
+  }
+
+  function setupSoftware() {
+    $("software-tabs").addEventListener("valuechange", (e) => {
+      if (!e.detail.value) { e.preventDefault(); return; }
+      softwareTab = e.detail.value;
+      if (softwareTab === "packages" && pkgScope === "all") loadAllPackages();
+      if (data) renderVersions(data);
+    });
+    $("pkg-scope").addEventListener("valuechange", (e) => {
+      if (!e.detail.value) { e.preventDefault(); return; }
+      pkgScope = e.detail.value;
+      if (pkgScope === "all") loadAllPackages();
+      if (data) renderVersions(data);
+    });
+    $("pkg-search").addEventListener("input", (e) => {
+      pkgQuery = e.target.value.trim().toLowerCase();
+      if (pkgScope === "all" && !allPackagesCache.list) loadAllPackages();
+      if (data) renderVersions(data);
+    });
+    $("check-now").addEventListener("click", triggerUpdateCheck);
+  }
+
+  function renderRuntimesTable(el, d) {
     const rows = [...(d.versions || [])];
     // database server versions come from their own checks
     for (const g of d.groups || []) for (const c of g.components)
@@ -527,6 +683,128 @@ import sprite from "./icons.svg"
           h("td", {}, i.eol && /^\d{4}-/.test(i.eol) ? shortDate(i.eol) : i.eol || "–"),
           h("td", {}, status));
       }))));
+  }
+
+  function renderPackagesTable(el, u) {
+    if (!u || !u.available) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "Host package inventory is not available yet. Run deploy/host-snapshot.sh on the host to collect APT packages."));
+      return;
+    }
+    if (pkgScope === "all" && allPackagesCache.checked !== u.checked && !allPackagesCache.loading && !allPackagesCache.error) {
+      loadAllPackages();
+    }
+    if (pkgScope === "all" && allPackagesCache.loading && !allPackagesCache.list) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "Loading installed packages…"));
+      return;
+    }
+    if (pkgScope === "all" && allPackagesCache.error && !allPackagesCache.list) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "Could not load full package list. Showing upgradable packages instead."));
+    }
+    const source = pkgScope === "all" && allPackagesCache.list ? allPackagesCache.list : (u.packages || []);
+    const filtered = pkgQuery
+      ? source.filter((p) => p.name.toLowerCase().includes(pkgQuery) || (p.version || "").toLowerCase().includes(pkgQuery) || (p.update || "").toLowerCase().includes(pkgQuery))
+      : source;
+    if (!filtered.length) {
+      const msg = pkgQuery
+        ? `No packages match "${pkgQuery}".`
+        : pkgScope === "upgradable"
+          ? `All ${u.packages_total} installed APT packages are up to date.`
+          : "No installed APT packages reported.";
+      el.replaceChildren(h("p", { class: "muted pad" }, msg));
+      return;
+    }
+    const LIMIT = 120;
+    const shown = filtered.slice(0, LIMIT);
+    el.replaceChildren(
+      h("table", { class: "vtable pkg-table" },
+        h("thead", {}, h("tr", {}, ["Package", "Installed", "Available", "Status"].map((t) => h("th", {}, t)))),
+        h("tbody", {}, shown.map((p) => {
+          let chip;
+          if (p.security) chip = h("span", { class: "chip chip-red" }, "Security");
+          else if (p.held) chip = h("span", { class: "chip chip-yellow" }, "Held");
+          else if (p.update) chip = h("span", { class: "chip chip-blue" }, "Update");
+          else chip = h("span", { class: "chip chip-green" }, "Current");
+          return h("tr", {},
+            h("td", {}, h("span", { class: "sw" }, statusIcon(p.security ? "yellow" : "green"), h("span", { class: "mono" }, p.name))),
+            h("td", { class: "mono" }, p.version || "–"),
+            h("td", { class: "mono" }, p.update || "–"),
+            h("td", {}, chip));
+        }))),
+      filtered.length > LIMIT
+        ? h("div", { class: "table-foot muted" }, `Showing ${LIMIT} of ${filtered.length} packages — type to filter.`)
+        : null);
+  }
+
+  function renderImagesTable(el, u) {
+    if (!u || !u.available) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "Docker image status is not available yet. Run deploy/host-snapshot.sh on the host to inspect deployed images."));
+      return;
+    }
+    const list = u.images || [];
+    if (!list.length) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "No running containers found in the host snapshot."));
+      return;
+    }
+    el.replaceChildren(h("table", { class: "vtable img-table" },
+      h("thead", {}, h("tr", {}, ["Container", "Image", "Running", "Status", "Checked"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, list.map((im) => {
+        let lvl = "green", chip;
+        if (im.status === "Tag changed") {
+          lvl = "yellow";
+          chip = h("span", { class: "chip chip-blue", title: im.update_digest ? `New digest: ${im.update_digest}` : undefined }, "Tag changed");
+        } else if (im.status === "Current") {
+          chip = h("span", { class: "chip chip-green" }, "Current");
+        } else if (im.status === "Unavailable") {
+          lvl = "yellow";
+          chip = h("span", { class: "chip chip-yellow" }, "Unavailable");
+        } else {
+          chip = h("span", { class: "chip" }, im.status || "–");
+        }
+        return h("tr", {},
+          h("td", {}, h("span", { class: "sw" }, statusIcon(lvl), logo("docker"), im.container)),
+          h("td", { class: "mono" }, im.ref || "–"),
+          h("td", { class: "mono" }, im.version || "–"),
+          h("td", {}, chip),
+          h("td", { class: "muted", title: im.checked ? clock(im.checked, true) : undefined }, im.checked ? ago(im.checked) : "–"));
+      }))));
+  }
+
+  function renderHistoryTable(el, u) {
+    if (!u || !u.available) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "Update history is not available yet."));
+      return;
+    }
+    const list = u.history || [];
+    if (!list.length) {
+      el.replaceChildren(h("p", { class: "muted pad" }, "No package, image or runtime changes recorded yet."));
+      return;
+    }
+    el.replaceChildren(h("table", { class: "vtable hist-table" },
+      h("thead", {}, h("tr", {}, ["When", "Type", "Name", "Change"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, list.map((ev) => {
+        let change;
+        if (!ev.old && ev.new) change = `Installed ${ev.new}`;
+        else if (ev.old && !ev.new) change = `Removed ${ev.old}`;
+        else change = `${ev.old} → ${ev.new}`;
+        return h("tr", {},
+          h("td", { class: "muted", title: clock(ev.ts, true) }, ago(ev.ts)),
+          h("td", {}, h("span", { class: "chip" }, ev.group)),
+          h("td", { class: "mono" }, ev.name),
+          h("td", { class: "mono" }, change));
+      }))));
+  }
+
+  function renderVersions(d) {
+    const u = d.updates;
+    renderUpdatesHeader(u);
+    $("pkg-toolbar").hidden = softwareTab !== "packages";
+    const el = $("versions");
+    switch (softwareTab) {
+      case "packages": renderPackagesTable(el, u); break;
+      case "images": renderImagesTable(el, u); break;
+      case "history": renderHistoryTable(el, u); break;
+      default: renderRuntimesTable(el, d); break;
+    }
   }
 
   function renderBanner(d) {
@@ -568,9 +846,9 @@ import sprite from "./icons.svg"
 
   // ---------- activity & notifications ----------
   const EVENT_ICON = { down: "down", recovery: "ok", degraded: "warn", restart: "history", deploy: "send", appeared: "sparkle",
-    gone: "trash", login: "fingerprint", lockout: "lock" };
-  const TOAST_TYPE = { down: "error", lockout: "error", recovery: "success", degraded: "warning", restart: "warning" };
-  const PROBLEM_KINDS = new Set(["down", "recovery", "lockout", "login"]);
+    gone: "trash", login: "fingerprint", lockout: "lock", update: "sparkle", reboot: "alert" };
+  const TOAST_TYPE = { down: "error", lockout: "error", recovery: "success", degraded: "warning", restart: "warning", update: "info", reboot: "warning" };
+  const PROBLEM_KINDS = new Set(["down", "recovery", "lockout", "login", "reboot"]);
   let seen = store.get("monitor-seen", 0);
   let notified = store.get("monitor-notified", null);
 
@@ -676,6 +954,7 @@ import sprite from "./icons.svg"
 
   const ACTIONS = [
     { value: "act:theme", label: "Switch light / dark theme", icon: "moon", run: () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark") },
+    { value: "act:check", label: "Check for updates now", icon: "history", run: triggerUpdateCheck },
     { value: "act:activity", label: "Open activity", icon: "bell", run: () => { $("activity").open = true; } },
     { value: "act:read", label: "Mark all activity read", icon: "checks", run: () => $("mark-read").click() },
     { value: "act:expand", label: "Expand all groups", icon: "eye", run: () => { (data.groups || []).forEach((g) => { openGroups.add(g.name); closedGroups.delete(g.name); }); render(); } },
@@ -743,7 +1022,9 @@ import sprite from "./icons.svg"
   function render() {
     if (!data) return;
     hideTip();
+    imageUpdateMap = new Map((data.updates?.images || []).map((im) => [im.container, im]));
     renderBanner(data);
+    renderReboot(data.updates);
     renderHost(data.host);
     for (const g of data.groups || []) if (g.level !== "green" && !closedGroups.has(g.name)) openGroups.add(g.name);
     $("groups").replaceChildren(...((data.groups || []).length ? data.groups.map(groupRow) : [h("p", { class: "muted pad" }, "Nothing to watch yet. Add services to monitor.yaml.")]));
@@ -791,6 +1072,7 @@ import sprite from "./icons.svg"
   themeSwitch.addEventListener("checkedchange", (e) => setTheme(e.detail.value ? "dark" : "light"));
 
   setupActivity();
+  setupSoftware();
   setupPalette();
   window.addEventListener("scroll", hideTip, { passive: true });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

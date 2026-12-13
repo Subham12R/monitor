@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/subtle"
+	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -8,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"monitor/internal/auth"
 	"monitor/internal/model"
 	"monitor/internal/status"
 	"monitor/internal/store"
+	"monitor/internal/updates"
 )
 
 const (
@@ -65,6 +69,7 @@ type statusResponse struct {
 	Groups    []group          `json:"groups"`
 	TLS       []service        `json:"tls"`
 	Versions  []service        `json:"versions"`
+	Updates   *updates.Summary `json:"updates,omitempty"`
 	Incidents []store.Incident `json:"incidents"`
 	Activity  []store.Event    `json:"activity"`
 }
@@ -248,6 +253,10 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	if resp.Activity, err = s.Store.RecentEvents(50); err != nil {
 		slog.Error("events", "err", err)
 	}
+	if s.Updates != nil {
+		u := s.Updates.Summary()
+		resp.Updates = &u
+	}
 	sort.Slice(resp.Versions, func(i, j int) bool { return less(resp.Versions[i], resp.Versions[j]) })
 	writeJSON(w, resp)
 }
@@ -333,4 +342,70 @@ func (s *Server) apiHistory(w http.ResponseWriter, r *http.Request) {
 		slog.Error("stats", "err", err)
 	}
 	writeJSON(w, map[string]any{"target": target, "metric": metric, "step": rg.step, "points": pts, "stats": stats})
+}
+
+// apiPackages serves the full installed APT package list for the Packages tab.
+func (s *Server) apiPackages(w http.ResponseWriter, r *http.Request) {
+	if s.Updates == nil {
+		writeJSON(w, map[string]any{
+			"available": false,
+			"packages":  []updates.Package{},
+		})
+		return
+	}
+	pkgs, sum := s.Updates.AllPackages()
+	if pkgs == nil {
+		pkgs = []updates.Package{}
+	}
+	writeJSON(w, map[string]any{
+		"available":  sum.Available,
+		"checked":    sum.Checked,
+		"total":      sum.PackagesTotal,
+		"upgradable": sum.PackagesUpgradable,
+		"security":   sum.PackagesSecurity,
+		"held":       sum.PackagesHeld,
+		"packages":   pkgs,
+	})
+}
+
+// apiUpdatesCheck refreshes runtime collectors and requests an immediate host inventory scan.
+func (s *Server) apiUpdatesCheck(w http.ResponseWriter, r *http.Request) {
+	sess := r.Context().Value(ctxKey{}).(*auth.Session)
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	tok := r.Header.Get("X-CSRF-Token")
+	if tok == "" {
+		tok = r.PostFormValue("csrf")
+	}
+	if subtle.ConstantTimeCompare([]byte(tok), []byte(sess.CSRF)) != 1 {
+		http.Error(w, "invalid csrf token", http.StatusForbidden)
+		return
+	}
+	if s.Engine != nil {
+		s.Engine.RefreshNow()
+	}
+	if s.Updates == nil {
+		writeJSON(w, map[string]any{"ok": true, "requested": int64(0), "queued": false})
+		return
+	}
+	stamp, err := s.Updates.RequestCheck()
+	if errors.Is(err, updates.ErrRateLimited) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"Wait a few seconds before checking again."}`))
+		return
+	}
+	if err != nil {
+		slog.Warn("request update check failed", "err", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"Could not request host check."}`))
+		return
+	}
+	writeJSON(w, map[string]any{
+		"ok":        true,
+		"requested": stamp,
+		"queued":    s.Updates.CanCheck(),
+	})
 }

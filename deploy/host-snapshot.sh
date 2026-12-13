@@ -56,3 +56,9 @@ for entry in "node:node --version" "python:python3 --version" "go:go version" "p
   json="$json,\"${name}_deb\":\"$installed\",\"${name}_candidate\":\"$candidate\""
 done
 printf '%s}\n' "$json" | put versions.json
+
+# Run the host inventory independently of the application's 15 second polling.
+script="$(dirname "$0")/updates.py"
+if [ -r "$script" ] && [ -x /usr/bin/python3 ]; then
+  /usr/bin/python3 "$script" "$out"
+fi

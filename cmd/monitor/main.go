@@ -30,6 +30,7 @@ import (
 	"monitor/internal/config"
 	"monitor/internal/engine"
 	"monitor/internal/store"
+	"monitor/internal/updates"
 	"monitor/internal/web"
 )
 
@@ -131,6 +132,11 @@ func serve(args []string) error {
 		slog.Warn("MONITOR_DISCORD_WEBHOOK is empty: alerts are only logged")
 	}
 	eng := engine.New(collectors, st, alerts, cfg.Alerts.NotifyOn, cfg.Interval, cfg.Retention)
+	var upd *updates.Reader
+	if cfg.Updates.Enabled {
+		upd = updates.New(cfg.Updates.File, cfg.Updates.RequestFile)
+		eng.SetUpdates(upd)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -168,7 +174,7 @@ func serve(args []string) error {
 		deployed = t
 	}
 	srv, err := web.New(web.Deps{
-		Engine: eng, Store: st, Sessions: sessions, Limiter: limiter, Turnstile: turnstile,
+		Engine: eng, Store: st, Updates: upd, Sessions: sessions, Limiter: limiter, Turnstile: turnstile,
 		Access: access, Alerts: alerts, AdminHash: cfg.AdminHash,
 		TurnstileSiteKey: cfg.Auth.TurnstileSiteKey, TrustCFIP: cfg.Auth.TrustCFConnectingIP,
 		Groups: cfg.Groups, Version: version, Deployed: deployed,
